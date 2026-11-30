@@ -104,8 +104,17 @@ const newCard = authedAction(
     nickname: z.string().max(80).nullable(),
     last4: z.string().regex(/^\d{4}$/, "Last 4 must be four digits").nullable(),
     file: z.instanceof(File).refine((f) => f.size > 0 && f.size <= MAX_CARD_IMAGE_BYTES, "The picture is too large (600 KB at most)"),
+    picture: z
+      .instanceof(File)
+      .refine((f) => f.size > 0 && f.size <= MAX_CARD_IMAGE_BYTES, "The picture is too large (600 KB at most)")
+      .nullable(),
   }),
-  async ({ file, ...rest }, user) => addCardFromPhoto(as(user), { ...rest, image: Buffer.from(await file.arrayBuffer()) }),
+  async ({ file, picture, ...rest }, user) =>
+    addCardFromPhoto(as(user), {
+      ...rest,
+      image: Buffer.from(await file.arrayBuffer()),
+      picture: picture ? Buffer.from(await picture.arrayBuffer()) : null,
+    }),
 );
 export async function addCardFromPhotoAction(_prev: NewCardState, form: FormData): Promise<NewCardState> {
   // Check the session outside the try so a refusal is not turned into a message.
@@ -116,6 +125,7 @@ export async function addCardFromPhotoAction(_prev: NewCardState, form: FormData
       nickname: (form.get("nickname") as string | null)?.trim() || null,
       last4: String(form.get("last4") ?? "").trim() || null,
       file: form.get("file"),
+      picture: form.get("picture") instanceof File ? form.get("picture") : null,
     });
     revalidatePath("/finance/accounts");
     revalidatePath("/finance/rewards");

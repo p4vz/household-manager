@@ -3,6 +3,7 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "@/core/db/client";
 import { IMAGE_TYPES, sniffImageType, type ImageType } from "@/core/files/sniff-image";
 import { openBytes, sealBytes, vaultConfigured } from "@/core/secrets/file-vault";
+import { legalNamesFromEnv, parseNameEntry } from "@/core/ai/sanitize";
 import type { Viewer } from "../access";
 import { financeAccountImages } from "../schema";
 
@@ -52,4 +53,19 @@ export async function loadAccountImages(accountIds: string[]): Promise<Map<strin
     }
   }
   return out;
+}
+
+/**
+ * Names the browser covers on card photos before upload: household surnames
+ * (so last names never reach the server or the AI), and first names and
+ * nicknames, whose following word on a card is taken as a surname too
+ * (cards can carry a maiden name the settings don't list). Only sent to a
+ * signed-in member's browser.
+ */
+export function cardRedactNames(entries: readonly string[] = legalNamesFromEnv()): { surnames: string[]; givenNames: string[] } {
+  const parsed = entries.map(parseNameEntry);
+  const givenNames = [...new Set(parsed.flatMap((p) => [p.given, p.nickname]).filter((x): x is string => Boolean(x)))];
+  const keep = new Set(givenNames.map((g) => g.toLowerCase()));
+  const surnames = [...new Set(parsed.flatMap((p) => p.surnames).filter((s) => s.length >= 3 && !keep.has(s.toLowerCase())))];
+  return { surnames, givenNames };
 }

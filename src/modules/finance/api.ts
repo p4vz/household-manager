@@ -4,7 +4,7 @@ import type { ModuleName } from "@/core/bus/events";
 import { aiConfigured } from "@/core/ai/keys";
 import { db } from "@/core/db/client";
 import { HiddenAccountError, VIEWERS, canSeeOwner, visibleTo, type Viewer } from "./access";
-import { cardImagesConfigured, loadAccountImages, removeAccountImage, storeAccountImage } from "./accounts/images";
+import { cardImagesConfigured, cardRedactNames, loadAccountImages, removeAccountImage, storeAccountImage } from "./accounts/images";
 import { CardPhotoError, addCardFromPhoto as addFromPhoto, type NewCardInput } from "./accounts/from-photo";
 import { categorizeUncategorized, setMerchantCategory } from "./ai/categorize";
 import { applyFilters, cashFlow, categoryBreakdown, rangeMonths, topMerchants, type OwnerFilter, type RangeKey } from "./analytics/compute";
@@ -225,7 +225,7 @@ export async function updateAccount(viewer: Viewer, id: string, patch: AccountPa
     .where(eq(financeAccounts.id, id));
 }
 
-export { cardImagesConfigured };
+export { cardImagesConfigured, cardRedactNames };
 
 export async function setAccountImage(viewer: Viewer, accountId: string, bytes: Buffer) {
   await assertVisibleAccount(viewer, accountId);

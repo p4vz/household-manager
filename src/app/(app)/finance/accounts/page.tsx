@@ -9,6 +9,7 @@ import {
   CARD_KINDS,
   cardCatalog,
   cardImagesConfigured,
+  cardRedactNames,
   listAccounts,
   viewerFromLabel,
   type AccountKind,
@@ -32,6 +33,7 @@ export default async function AccountsPage() {
   const [accounts, catalog] = await Promise.all([listAccounts(viewer), cardCatalog()]);
   const catalogById = new Map(catalog.map((p) => [p.id, p]));
   const pictures = cardImagesConfigured();
+  const names = cardRedactNames();
   const other: Owner = viewer === "user1" ? "user2" : "user1";
   const groups: { owner: Owner; title: string; note: string }[] = [
     { owner: "joint", title: "Joint", note: "Both of you see these accounts and their transactions in Finance." },
@@ -59,8 +61,9 @@ export default async function AccountsPage() {
       ) : null}
 
       <p className="text-xs text-muted-foreground">
-        Card pictures: use the front of the card with the number covered or cropped out. Pictures are encrypted on the server,
-        shown only to the two of you on this page, and never sent to an AI or an assistant.
+        Card pictures: add the front and back. Card numbers (all but the last 4), security codes, member numbers and last
+        names are covered with black boxes on this device before upload. Pictures are encrypted on the server, shown only to
+        the two of you in the app, and never sent to an AI or an assistant.
         {!pictures ? " Set DOC_VAULT_KEY on the server to turn pictures on." : ""}
       </p>
 
@@ -69,6 +72,7 @@ export default async function AccountsPage() {
         owners={[viewer, "joint" as Owner].map((o) => ({ value: o, label: OWNER_LABELS[o] }))}
         defaultOwner={viewer}
         disabled={!pictures}
+        names={names}
       />
 
       {accounts.length === 0 ? <p className="text-muted-foreground">No accounts yet. Connect SimpleFIN or import a CSV.</p> : null}
@@ -89,7 +93,7 @@ export default async function AccountsPage() {
                 <div className="w-56 shrink-0 space-y-2">
                   {a.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={a.image} alt={`${a.displayName ?? a.officialNameShown} card`} className="aspect-[1.586] w-56 rounded-lg border object-cover shadow-sm" />
+                    <img src={a.image} alt={`${a.displayName ?? a.officialNameShown} card`} className="w-56 rounded-lg border bg-white object-contain shadow-sm" />
                   ) : (
                     <div className="flex aspect-[1.586] w-56 items-center justify-center rounded-lg border border-dashed text-xs text-muted-foreground">
                       No picture
@@ -97,7 +101,7 @@ export default async function AccountsPage() {
                   )}
                   {a.canEdit ? (
                     <div className="flex items-center gap-2">
-                      <CardPictureUpload accountId={a.id} hasPicture={Boolean(a.image)} upload={uploadCardPictureAction} disabled={!pictures} />
+                      <CardPictureUpload accountId={a.id} hasPicture={Boolean(a.image)} upload={uploadCardPictureAction} disabled={!pictures} last4={a.last4} names={names} />
                       {a.image ? (
                         <form action={removeCardPictureAction}>
                           <input type="hidden" name="accountId" value={a.id} />

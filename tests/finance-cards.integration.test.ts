@@ -149,4 +149,39 @@ describe("adding a card from a photo", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ id: r.accountId, simplefinId: "SF-9", displayName: "Travel" });
   });
+
+  it("joins a CSV-only account with no last 4 by its name, and keeps the stored picture", async () => {
+    const [csv] = await db.insert(financeAccounts).values({ bankName: "Blue Cash Everyday", owner: "joint", kind: "credit" }).returning();
+    await db.insert(financeAccounts).values({ bankName: "Blue Cash Preferred", owner: "joint", kind: "credit" });
+    await applyAccountSet(
+      {
+        errors: [],
+        accounts: [{ id: "SF-AMEX", name: "Blue Cash Everyday® (...1005)", currency: "USD", balance: -1, "balance-date": today.getTime() / 1000, org: { name: "American Express" }, transactions: [] }],
+      },
+      "joint",
+    );
+    const rows = await db.select().from(financeAccounts);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.id === csv.id)).toMatchObject({ simplefinId: "SF-AMEX", last4: "1005" });
+  });
+
+  it("does not join by name when two CSV accounts match", async () => {
+    await db.insert(financeAccounts).values([
+      { bankName: "Platinum Savings", owner: "joint", kind: "savings" },
+      { bankName: "Platinum Savings", owner: "joint", kind: "savings" },
+    ]);
+    await applyAccountSet(
+      { errors: [], accounts: [{ id: "SF-SAV", name: "Platinum Savings", currency: "USD", balance: 1, "balance-date": today.getTime() / 1000, org: { name: "Wells Fargo" }, transactions: [] }] },
+      "joint",
+    );
+    expect(await db.select().from(financeAccounts)).toHaveLength(3);
+  });
+
+  it("keeps the covered front and back as the picture of a card added from a photo", async () => {
+    runVisionStructured.mockResolvedValue(identified());
+    const both = Buffer.concat([jpeg, Buffer.from("front-and-back")]);
+    const r = await api.addCardFromPhoto("user1", { owner: "user1", image: jpeg, picture: both, nickname: null, last4: null });
+    const [img] = await db.select().from(financeAccountImages).where(eq(financeAccountImages.accountId, r.accountId));
+    expect(img.bytes).toBe(both.length);
+  });
 });

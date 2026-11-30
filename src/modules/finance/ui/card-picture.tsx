@@ -1,6 +1,8 @@
 "use client";
 
-import { startTransition, useActionState, useRef, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
+import { CardRedactor, type RedactedCard } from "./card-redactor";
+import type { RedactNames } from "./redact-card";
 
 type State = null | { ok: true } | { ok: false; error: string };
 
@@ -29,46 +31,43 @@ export function CardPictureUpload({
   hasPicture,
   upload,
   disabled,
+  last4,
+  names,
 }: {
   accountId: string;
   hasPicture: boolean;
   upload: (prev: State, form: FormData) => Promise<State>;
   disabled?: boolean;
+  last4: string | null;
+  names: RedactNames;
 }) {
   const [state, run, pending] = useActionState(upload, null);
-  const [localError, setLocalError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
 
-  async function onPick(file: File | undefined) {
-    if (!file) return;
-    setLocalError(null);
-    try {
-      const blob = await shrink(file);
-      const form = new FormData();
-      form.set("accountId", accountId);
-      form.set("file", new File([blob], "card.jpg", { type: "image/jpeg" }));
-      startTransition(() => run(form));
-    } catch {
-      setLocalError("Could not read that picture. Try a JPEG or PNG.");
-    } finally {
-      if (input.current) input.current.value = "";
-    }
+  function save(card: RedactedCard) {
+    const form = new FormData();
+    form.set("accountId", accountId);
+    form.set("file", new File([card.picture], "card.jpg", { type: "image/jpeg" }));
+    setOpen(false);
+    startTransition(() => run(form));
   }
 
-  const error = localError ?? (state && !state.ok ? state.error : null);
+  const error = state && !state.ok ? state.error : null;
   return (
     <div className="space-y-1 text-xs">
-      <label className={`inline-block cursor-pointer rounded border px-2 py-1 ${disabled || pending ? "pointer-events-none opacity-50" : ""}`}>
-        {pending ? "Saving…" : hasPicture ? "Replace picture" : "Add picture"}
-        <input
-          ref={input}
-          type="file"
-          accept="image/jpeg,image/png,image/webp,image/heic"
-          className="sr-only"
-          disabled={disabled || pending}
-          onChange={(e) => onPick(e.target.files?.[0])}
-        />
-      </label>
+      <button
+        type="button"
+        className={`rounded border px-2 py-1 ${disabled || pending ? "pointer-events-none opacity-50" : ""}`}
+        disabled={disabled || pending}
+        onClick={() => setOpen(!open)}
+      >
+        {pending ? "Saving…" : open ? "Cancel" : hasPicture ? "Replace picture" : "Add picture"}
+      </button>
+      {open ? (
+        <div className="w-[min(36rem,85vw)] rounded-lg border bg-background p-3">
+          <CardRedactor last4={last4} names={names} busy={pending} actionLabel="Save picture" onDone={save} />
+        </div>
+      ) : null}
       {error ? <p className="text-destructive">{error}</p> : null}
     </div>
   );

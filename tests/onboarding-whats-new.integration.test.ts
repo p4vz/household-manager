@@ -95,7 +95,7 @@ describe("onboarding", () => {
     expect(raisa.hidden).toBe(true);
     expect(pavel.hidden).toBe(false);
     expect(raisa.steps.find((s) => s.id === "subscriptions")?.done).toBe(true);
-    expect(raisa.steps.map((s) => s.id)).toEqual(["accounts", "subscriptions", "install", "push", "calendar", "email", "kids", "ask"]);
+    expect(raisa.steps.map((s) => s.id)).toEqual(["connect-cards", "missing-cards", "accounts", "subscriptions", "install", "push", "calendar", "email", "kids", "ask"]);
   });
 });
 

@@ -10,7 +10,7 @@ import { getSetting, setSetting } from "@/core/settings/store";
 import { readVisits } from "@/core/visits";
 import { parseWeatherPlace } from "@/core/weather/parse";
 import { listMailboxes, slideshowStatus } from "@/modules/family/api";
-import { syncStatus } from "@/modules/finance/api";
+import { listAccounts, syncStatus } from "@/modules/finance/api";
 import { listVehicles } from "@/modules/maintenance/api";
 
 /**
@@ -94,6 +94,28 @@ async function sharedChecks(m: Member) {
   return { mail, push };
 }
 
+/**
+ * Accounts that only have CSV history, by nickname: the step lists them so
+ * the member knows what to add in SimpleFIN Bridge. Joint accounts are on
+ * Pavel's list (he runs the bank connection); personal ones on their owner's.
+ */
+async function unlinkedAccounts(m: Member, owners: string[]): Promise<string[]> {
+  const accounts = await listAccounts(m);
+  return accounts.filter((a) => a.active && !a.linked && a.kind !== "loan" && owners.includes(a.owner)).map((a) => a.displayName ?? a.officialNameShown);
+}
+
+function connectStep(names: string[] | null, extra = ""): Def {
+  const list = names?.length ? `Still CSV-only: ${names.join(", ")}. ` : "";
+  return {
+    id: "connect-cards",
+    title: "Connect the remaining accounts to bank sync",
+    detail: `${list}Add each bank in SimpleFIN Bridge, then press Sync in Settings. A synced account joins its CSV copy by last 4 digits (or by bank and name), so history is kept.${extra}`,
+    href: "/settings#bank-sync",
+    auto: true,
+    checked: names !== null && names.length === 0,
+  };
+}
+
 async function pavelSteps(now: Date, otherName: string): Promise<Def[]> {
   const [bank, keys, pin, kiosks, cars, backup, slideshow, catalogSeen, raisa, own] = await Promise.all([
     check(async () => (await syncStatus()).connection.connected, false),
@@ -110,6 +132,7 @@ async function pavelSteps(now: Date, otherName: string): Promise<Def[]> {
     check(() => readVisits("User 2"), null),
     sharedChecks("user1"),
   ]);
+  const unlinked = await check(() => unlinkedAccounts("user1", ["joint", "user1"]), null);
   const backupDetail = !backup?.keySet
     ? "Set BACKUP_KEY in Railway (32 random bytes, base64), then connect Google Drive in Settings and run the first backup."
     : !backup.drive.connected
@@ -121,6 +144,15 @@ async function pavelSteps(now: Date, otherName: string): Promise<Def[]> {
       id: "accounts",
       title: "Check accounts, types and card photos",
       detail: "Make sure each Wells Fargo account has the right type (checking, savings, card) and owner, and add card photos so you can tell cards apart.",
+      href: "/finance/accounts",
+      auto: false,
+    },
+    connectStep(unlinked),
+    {
+      id: "missing-cards",
+      title: "Add the cards that aren't in the app yet",
+      detail:
+        "From the card photos (2026-11-30): your personal Amex Cash Preferred has no account of its own (only one Blue Cash Preferred is listed). Add it with Add a card on the Accounts page, or by connecting it in SimpleFIN.",
       href: "/finance/accounts",
       auto: false,
     },
@@ -173,7 +205,17 @@ async function pavelSteps(now: Date, otherName: string): Promise<Def[]> {
 
 async function raisaSteps(): Promise<Def[]> {
   const own = await sharedChecks("user2");
+  const unlinked = await check(() => unlinkedAccounts("user2", ["user2"]), null);
   return [
+    connectStep(unlinked, " Ask Pavel if you'd rather he adds them to the household connection."),
+    {
+      id: "missing-cards",
+      title: "Add your cards that aren't in the app yet",
+      detail:
+        "From the card photos (2026-11-30): your Delta SkyMiles Gold and Discover it Miles aren't in the app. Connect them in SimpleFIN, or add each with Add a card on the Accounts page (the photo is covered automatically).",
+      href: "/finance/accounts",
+      auto: false,
+    },
     {
       id: "accounts",
       title: "Check which accounts are yours",
@@ -212,8 +254,8 @@ export async function onboarding(owner: OwnerLabel, now = new Date(), otherName 
 
 /** Step ids each member's list can hold, so a tick can't store arbitrary text. */
 export const STEP_IDS: Record<Member, readonly string[]> = {
-  user1: ["bank", "accounts", "claude", "legal-names", "weather", "cron", "backups", "cars", "kiosk", "kiosk-pin", "slideshow", "email", "push", "install", "raisa"],
-  user2: ["accounts", "subscriptions", "install", "push", "calendar", "email", "kids", "ask"],
+  user1: ["bank", "accounts", "connect-cards", "missing-cards", "claude", "legal-names", "weather", "cron", "backups", "cars", "kiosk", "kiosk-pin", "slideshow", "email", "push", "install", "raisa"],
+  user2: ["connect-cards", "missing-cards", "accounts", "subscriptions", "install", "push", "calendar", "email", "kids", "ask"],
 };
 
 export async function tickStep(owner: OwnerLabel, id: string, done: boolean): Promise<void> {

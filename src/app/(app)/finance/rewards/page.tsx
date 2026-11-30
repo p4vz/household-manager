@@ -20,6 +20,7 @@ import {
   visibleAccountLast4,
 } from "@/modules/finance/api";
 import { AdvisorButton } from "@/modules/finance/ui/advisor-button";
+import { CardChip, cardImageLookup } from "@/modules/finance/ui/card-chip";
 import { changeLines, daysAgo } from "@/modules/finance/ui/catalog-format";
 import {
   addCardRuleAction,
@@ -48,6 +49,7 @@ export default async function RewardsPage() {
   ]);
   const [images, last4] = await Promise.all([visibleAccountImages(viewer), visibleAccountLast4(viewer)]);
   const driftByCard = new Map(drift.map((d) => [d.accountId, d]));
+  const pictureOf = cardImageLookup(cards, images);
   const toReview = changes.filter((c) => c.status === "pending" || !c.seen).length;
 
   return (
@@ -74,7 +76,7 @@ export default async function RewardsPage() {
               <ul className="space-y-1 text-sm">
                 {audit.byCategory.slice(0, 6).map((c) => (
                   <li key={c.category} className="flex justify-between">
-                    <span>{c.category}: use <strong>{c.useCard}</strong></span>
+                    <span>{c.category}: use <CardChip name={c.useCard} image={pictureOf(c.useCard)} strong /></span>
                     <span className="tabular-nums text-destructive">{formatMoney(c.missed, { cents: true })} missed</span>
                   </li>
                 ))}
@@ -114,7 +116,7 @@ export default async function RewardsPage() {
                           <td className="py-1 text-muted-foreground">{m.date}</td>
                           <td>{m.merchant}</td>
                           <td className="text-right tabular-nums">{formatMoney(m.amount, { cents: true })}</td>
-                          <td className="pl-3">{m.actualCard} → <strong>{m.bestCard}</strong></td>
+                          <td className="pl-3">{m.actualCard} → <CardChip name={m.bestCard} image={pictureOf(m.bestCard)} strong /></td>
                           <td className="text-right tabular-nums text-destructive">{formatMoney(m.missedCents / 100, { cents: true })}</td>
                         </tr>
                       ))}

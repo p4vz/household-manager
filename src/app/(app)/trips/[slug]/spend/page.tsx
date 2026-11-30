@@ -6,7 +6,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Progress } from "@/components/ui/progress";
 import { requireUserOrRedirect } from "@/core/auth/guard";
 import { formatMoney } from "@/lib/utils";
-import { OWNER_LABELS, viewerFromLabel } from "@/modules/finance/api";
+import { OWNER_LABELS, listCardsWithProfiles, viewerFromLabel, visibleAccountImages } from "@/modules/finance/api";
+import { CardChip, cardImageLookup } from "@/modules/finance/ui/card-chip";
 import { getTrip, tripSpend } from "@/modules/trips/api";
 import { ErrorBanner } from "@/modules/trips/ui/form";
 import { ITINERARY_ICONS } from "@/modules/trips/ui/format";
@@ -21,7 +22,9 @@ export default async function TripSpendPage({ params, searchParams }: PageProps<
   const trip = await getTrip(slug);
   if (!trip) notFound();
   const user = await requireUserOrRedirect();
-  const s = await tripSpend(viewerFromLabel(user.owner), trip.id);
+  const viewer = viewerFromLabel(user.owner);
+  const [s, cards, images] = await Promise.all([tripSpend(viewer, trip.id), listCardsWithProfiles(viewer), visibleAccountImages(viewer)]);
+  const pictureOf = cardImageLookup(cards, images);
   const back = `/trips/${slug}/spend`;
   const steps = s.steps;
   const strong = s.suggestions.filter((x) => x.confidence === "strong");
@@ -233,7 +236,7 @@ export default async function TripSpendPage({ params, searchParams }: PageProps<
               <ul className="space-y-1 text-sm">
                 {misses.slice(0, 8).map((m) => (
                   <li key={m.txnId}>
-                    {m.merchant} {money(m.amount)} on {m.actualCard}: <strong>{m.bestCard}</strong> would have earned {money(m.missedCents / 100)} more
+                    {m.merchant} {money(m.amount)} on {m.actualCard}: <CardChip name={m.bestCard} image={pictureOf(m.bestCard)} strong /> would have earned {money(m.missedCents / 100)} more
                   </li>
                 ))}
               </ul>
