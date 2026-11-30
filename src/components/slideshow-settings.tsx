@@ -118,7 +118,7 @@ export function SlideshowSettings({ view, actions }: { view: SlideshowView; acti
         screen. You pick them in Google Photos, for example every photo in one album. The app copies them once at screen size,
         keeps them encrypted, and can&apos;t see the rest of your library. You can add more from Google Photos or from this
         device, remove or replace single photos below, or replace the whole set with a new pick. Photos added to the album
-        later appear only after you add them here. At night (9 PM–6:30 AM) the sleeping screen stays dark.
+        later appear only after you add them here. From 10 PM to 6:30 AM the sleeping screen is black with just the time.
       </p>
       {!view.configured ? (
         <p className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-3">DOC_VAULT_KEY is not set on the server, so photos can&apos;t be stored.</p>

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { isSlideshowQuietTime } from "../time";
 import { SleepSlideshow, type SlideshowSource } from "./sleep-slideshow";
 import { useKioskWatchdog } from "./use-kiosk-watchdog";
 
@@ -23,7 +24,8 @@ import { useKioskWatchdog } from "./use-kiosk-watchdog";
  *   first tap only wakes it. (A web page can't change the tablet's own
  *   backlight, so this darkens the picture.) If photos were chosen in
  *   Settings, the sleeping screen shows them one after another instead,
- *   except at night (9 PM–6:30 AM), when it stays dark.
+ *   until 10 PM. From 10 PM to 6:30 AM the sleeping screen is black with
+ *   only a dim, drifting clock.
  *
  * A watchdog (watchdog.ts) reloads the page if fresh renders stop arriving,
  * after the connection comes back, and once a night, without ever looping
@@ -146,6 +148,7 @@ export function KioskShell({
     screen.mode === "night" ? true : screen.mode === "day" || screen.mode === "timeout" ? false : override && override.scheduled === scheduled ? override.night : scheduled;
   const screensaver = night && idle;
   const timedOut = screen.mode === "timeout" && dimmed;
+  const quiet = isSlideshowQuietTime(now, tz);
 
   const time = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(now);
   const date = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" }).format(now);
@@ -228,22 +231,29 @@ export function KioskShell({
         </header>
         <div className="min-h-0 flex-1 px-4 pb-4">{children}</div>
       </div>
-      {timedOut && slideshow && !scheduled ? (
+      {timedOut && quiet ? (
+        <NightClock time={time} now={now} />
+      ) : timedOut && slideshow ? (
         <SleepSlideshow source={slideshow} clock={time} fallback={<DimCover />} />
       ) : timedOut ? (
         <DimCover />
       ) : null}
-      {screensaver ? (
-        <div className="fixed inset-0 z-50 bg-black" aria-label="Tap to wake">
-          <div
-            className="absolute text-center text-slate-500"
-            style={{ left: `${10 + ((now.getMinutes() * 7) % 60)}%`, top: `${10 + ((now.getMinutes() * 13) % 60)}%` }}
-          >
-            <div className="text-7xl font-light tabular-nums">{time}</div>
-            <div className="text-xl">{date}</div>
-          </div>
-        </div>
-      ) : null}
+      {screensaver ? <NightClock time={time} date={date} now={now} /> : null}
+    </div>
+  );
+}
+
+/** Black screen with only a dim clock that moves every minute (no burn-in). Catches the waking tap. */
+function NightClock({ time, date, now }: { time: string; date?: string; now: Date }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-black" aria-label="Tap to wake">
+      <div
+        className="absolute text-center text-slate-500"
+        style={{ left: `${10 + ((now.getMinutes() * 7) % 60)}%`, top: `${10 + ((now.getMinutes() * 13) % 60)}%` }}
+      >
+        <div className="text-7xl font-light tabular-nums">{time}</div>
+        {date ? <div className="text-xl">{date}</div> : null}
+      </div>
     </div>
   );
 }
