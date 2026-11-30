@@ -1,7 +1,8 @@
 import "server-only";
-import { createSign } from "node:crypto";
+import { createHash, createSign } from "node:crypto";
 import { and, eq, gt, gte, lt, notInArray, notLike, or } from "drizzle-orm";
 import { db } from "@/core/db/client";
+import { googleTokenError } from "@/core/google/oauth";
 import { fetchErrorReason, outboundFetch, outboundPublicGet } from "@/core/net/outbound";
 import { getSetting, setSetting } from "@/core/settings/store";
 import { householdTimeZone, zonedMidnight, zonedParts } from "@/core/time/zoned";
@@ -18,6 +19,7 @@ import {
   type EventInput,
   type GoogleEvent,
 } from "./google-config";
+import { CALENDAR_SCOPES, calendarClientId, calendarClientSecret, savedCalendarRefreshToken } from "./google-connect";
 import { parseIcs, schoolEvents, townshipFeeds, trashEvents } from "./layers";
 import { calendarEventPhotos, calendarGoogleEvents } from "./schema";
 
@@ -29,6 +31,8 @@ import { calendarEventPhotos, calendarGoogleEvents } from "./schema";
  *   base64). Share the family calendar with the service account's address
  *   ("Make changes to events") and set GOOGLE_CALENDAR_ID, since a service
  *   account's calendar list does not show calendars shared with it.
+ * - A member's sign-in from Settings → Connections → Google Calendar
+ *   (google-connect.ts), kept sealed in the database. Used first.
  * - GOOGLE_REFRESH_TOKEN (or GOOGLE_CALENDAR_REFRESH_TOKEN): a refresh token
  *   for one member, issued to GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
  *   (falling back to the sign-in client AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET)
@@ -42,31 +46,52 @@ import { calendarEventPhotos, calendarGoogleEvents } from "./schema";
  * month's grid (or yesterday) to 10 weeks out (mirrorWindow); only title, time, location and all-day are kept, plus the
  * etag and update time so an edit never overwrites a newer change.
  */
-const SCOPES = [
-  "https://www.googleapis.com/auth/calendar.events",
-  "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-].join(" ");
+const SCOPES = CALENDAR_SCOPES.join(" ");
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://www.googleapis.com/calendar/v3";
 const SYNC_STATE_KEY = "calendar.googleSync";
 const MIN_INTERVAL_MS = 60_000;
 const EVENT_FIELDS = "id,etag,status,summary,location,description,updated,recurringEventId,start,end";
 
-export type GoogleSyncState = { lastSyncAt: string | null; ok: boolean; message: string | null };
+export type GoogleSyncState = {
+  lastSyncAt: string | null;
+  ok: boolean;
+  message: string | null;
+  /** Google ended the saved sign-in; a member must connect again in Settings. */
+  needsReconnect?: boolean;
+};
+
+/** Google refused the saved sign-in or service account key. The message is safe to show. */
+export class CalendarAuthError extends Error {
+  constructor(
+    message: string,
+    readonly needsReconnect: boolean,
+  ) {
+    super(message);
+  }
+}
+
+export const RECONNECT_HINT = "Reconnect it in Settings → Connections → Google Calendar.";
 
 export function calendarSources(): CalendarSource[] {
   return allCalendarSources(process.env);
 }
 
-function refreshToken() {
+function envRefreshToken() {
   return process.env.GOOGLE_REFRESH_TOKEN || process.env.GOOGLE_CALENDAR_REFRESH_TOKEN;
 }
 
-export function googleCalendarConfigured(): boolean {
-  return Boolean(process.env.GOOGLE_CALENDAR_SERVICE_ACCOUNT || refreshToken());
+/** The sign-in saved in Settings wins over the Railway variable. */
+async function refreshToken(): Promise<string | undefined> {
+  return (await savedCalendarRefreshToken()) || envRefreshToken() || undefined;
 }
 
-let cachedToken: { value: string; expiresAt: number } | null = null;
+export async function googleCalendarConfigured(): Promise<boolean> {
+  return Boolean(process.env.GOOGLE_CALENDAR_SERVICE_ACCOUNT || (await refreshToken()));
+}
+
+/** Keyed by which credential made it, so a new sign-in never reuses the old access token. */
+let cachedToken: { key: string; value: string; expiresAt: number } | null = null;
 
 function serviceAccount(): { client_email: string; private_key: string } | null {
   const raw = process.env.GOOGLE_CALENDAR_SERVICE_ACCOUNT?.trim();
@@ -80,8 +105,10 @@ function serviceAccount(): { client_email: string; private_key: string } | null 
 const b64url = (v: string | Buffer) => Buffer.from(v).toString("base64url");
 
 async function accessToken(now = Date.now()): Promise<string> {
-  if (cachedToken && cachedToken.expiresAt - 60_000 > now) return cachedToken.value;
   const sa = serviceAccount();
+  const refresh = sa ? undefined : await refreshToken();
+  const key = sa ? `sa:${sa.client_email}` : `rt:${createHash("sha256").update(refresh ?? "").digest("hex")}`;
+  if (cachedToken && cachedToken.key === key && cachedToken.expiresAt - 60_000 > now) return cachedToken.value;
   let body: URLSearchParams;
   if (sa) {
     const iat = Math.floor(now / 1000);
@@ -94,13 +121,12 @@ async function accessToken(now = Date.now()): Promise<string> {
       assertion: `${unsigned}.${b64url(signature)}`,
     });
   } else {
-    const refresh = refreshToken();
     if (!refresh) throw new Error("Google Calendar is not configured");
     body = new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: refresh,
-      client_id: process.env.GOOGLE_CLIENT_ID || process.env.AUTH_GOOGLE_ID || "",
-      client_secret: process.env.GOOGLE_CLIENT_SECRET || process.env.AUTH_GOOGLE_SECRET || "",
+      client_id: calendarClientId(),
+      client_secret: calendarClientSecret(),
     });
   }
   const res = await outboundFetch(TOKEN_URL, {
@@ -108,10 +134,18 @@ async function accessToken(now = Date.now()): Promise<string> {
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
   });
-  if (!res.ok) throw new Error(`Google token request failed (HTTP ${res.status})`);
+  if (!res.ok) {
+    cachedToken = null;
+    const err = await googleTokenError(res);
+    const reconnect = err.needsReconnect && !sa;
+    throw new CalendarAuthError(
+      reconnect ? `Google ended the calendar sign-in (${err.code}). ${RECONNECT_HINT}` : err.message,
+      reconnect,
+    );
+  }
   const json = (await res.json()) as { access_token?: string; expires_in?: number };
   if (!json.access_token) throw new Error("Google token response had no access token");
-  cachedToken = { value: json.access_token, expiresAt: now + (json.expires_in ?? 3600) * 1000 };
+  cachedToken = { key, value: json.access_token, expiresAt: now + (json.expires_in ?? 3600) * 1000 };
   return json.access_token;
 }
 
@@ -265,7 +299,7 @@ export async function googleSyncState(): Promise<GoogleSyncState> {
  */
 export async function syncGoogleCalendars(opts: { now?: Date; maxAgeMs?: number; force?: boolean } = {}): Promise<GoogleSyncState> {
   const now = opts.now ?? new Date();
-  if (!googleCalendarConfigured()) {
+  if (!(await googleCalendarConfigured())) {
     return { lastSyncAt: null, ok: false, message: "Google Calendar is not set up" };
   }
   const state = await googleSyncState();
@@ -285,6 +319,7 @@ async function runSync(now: Date): Promise<GoogleSyncState> {
   const windowEnd = zonedMidnight(window.to, tz);
   const sources = calendarSources();
   const failures: string[] = [];
+  let needsReconnect = false;
 
   for (const source of sources) {
     try {
@@ -317,6 +352,7 @@ async function runSync(now: Date): Promise<GoogleSyncState> {
           );
       });
     } catch (err) {
+      if (err instanceof CalendarAuthError && err.needsReconnect) needsReconnect = true;
       failures.push(fetchErrorReason(err));
     }
   }
@@ -327,7 +363,9 @@ async function runSync(now: Date): Promise<GoogleSyncState> {
   const next: GoogleSyncState = {
     lastSyncAt: now.toISOString(),
     ok: failures.length === 0,
-    message: failures.length ? failures.join("; ").slice(0, 300) : null,
+    // One dead sign-in fails every calendar the same way; say it once.
+    message: failures.length ? [...new Set(failures)].join("; ").slice(0, 300) : null,
+    ...(needsReconnect ? { needsReconnect: true } : {}),
   };
   await setSetting(SYNC_STATE_KEY, next);
   if (failures.length) console.error(`[calendar] Google sync: ${next.message}`);
@@ -352,14 +390,14 @@ export async function storedGoogleEvents(from: Date, to: Date, fromDate: string,
 /** A message safe to show on the screen (never a calendar id). */
 export class CalendarWriteError extends Error {}
 
-function familySource(): CalendarSource {
+async function familySource(): Promise<CalendarSource> {
   const s = calendarSources().find((x) => x.writable);
-  if (!s || !googleCalendarConfigured()) throw new CalendarWriteError("Google Calendar isn't connected yet.");
+  if (!s || !(await googleCalendarConfigured())) throw new CalendarWriteError("Google Calendar isn't connected yet.");
   return s;
 }
 
 async function writableCalendar(): Promise<{ source: CalendarSource; id: string }> {
-  const source = familySource();
+  const source = await familySource();
   let cal: { id: string; canWrite: boolean };
   try {
     cal = await resolveCalendar(source);
@@ -420,7 +458,7 @@ export async function familyEventForEdit(eventId: string): Promise<(EventInput &
 }
 
 export async function mirroredFamilyEvent(eventId: string) {
-  const source = familySource();
+  const source = await familySource();
   const [row] = await db()
     .select()
     .from(calendarGoogleEvents)

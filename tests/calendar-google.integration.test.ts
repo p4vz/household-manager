@@ -32,6 +32,8 @@ function json(body: unknown, status = 200) {
 }
 
 let townshipDown = false;
+const tokenRequests: string[] = [];
+const SCOPES = ["https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"];
 vi.mock("@/core/net/outbound", async (orig) => {
   const real = await orig<typeof import("@/core/net/outbound")>();
   const outboundFetch = async (input: string | URL, init: RequestInit = {}) => {
@@ -39,7 +41,17 @@ vi.mock("@/core/net/outbound", async (orig) => {
     const method = (init.method ?? "GET").toUpperCase();
     const headers = new Headers(init.headers);
     calls.push({ method, path: url.pathname, ifMatch: headers.get("if-match") });
-    if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "tok", expires_in: 3600 });
+    if (url.hostname === "oauth2.googleapis.com") {
+      const form = new URLSearchParams(String(init.body));
+      tokenRequests.push(form.get("grant_type") === "refresh_token" ? `refresh:${form.get("refresh_token")}` : String(form.get("grant_type")));
+      if (form.get("grant_type") === "authorization_code") {
+        return json({ access_token: "tok2", expires_in: 3600, refresh_token: "fresh", scope: `${SCOPES.join(" ")} openid` });
+      }
+      if (form.get("refresh_token") === "dead") {
+        return json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, 400);
+      }
+      return json({ access_token: `tok-${form.get("refresh_token")}`, expires_in: 3600 });
+    }
     if (url.hostname === "www.abingtonpa.gov" || url.hostname === "thrillshare-cmsv2.services.thrillshare.com") {
       const ymd = day(3).replace(/-/g, "");
       const ics = url.searchParams.get("catID") === "25"
@@ -102,6 +114,9 @@ const day = (offset: number) => new Date(NOW.getTime() + offset * 86_400_000).to
 beforeAll(async () => {
   process.env.HOUSEHOLD_TIMEZONE = "America/New_York";
   process.env.GOOGLE_REFRESH_TOKEN = "refresh";
+  process.env.AUTH_SECRET ??= randomBytes(32).toString("hex");
+  process.env.AUTH_GOOGLE_ID ??= "client";
+  process.env.AUTH_GOOGLE_SECRET ??= "client-secret";
   process.env.GOOGLE_CALENDARS = "Kids|#16a34a|kids@group";
   delete process.env.GOOGLE_CALENDAR_ID;
   delete process.env.GOOGLE_CALENDAR_NAME;
@@ -257,5 +272,43 @@ describe("two-way family calendar", () => {
     store.get("fam@group")!.clear();
     await api.syncGoogleCalendars({ force: true });
     expect((await agendaItems()).some((i) => i.title === "Pickup at 3")).toBe(false);
+  });
+
+  it("says once, in Google's words, when the sign-in is dead, and a reconnect from Settings fixes it", async () => {
+    process.env.GOOGLE_REFRESH_TOKEN = "dead";
+    try {
+      const dead = await api.syncGoogleCalendars({ force: true });
+      expect(dead.ok).toBe(false);
+      expect(dead.needsReconnect).toBe(true);
+      // Every Google calendar fails the same way; the screen says it once.
+      expect(dead.message).toBe("Google ended the calendar sign-in (invalid_grant). Reconnect it in Settings → Connections → Google Calendar.");
+      expect(dead.message).not.toContain("dead");
+
+      const url = new URL(await api.startCalendarConnect("User 1", "https://home.example"));
+      expect(url.searchParams.get("redirect_uri")).toBe("https://home.example/settings/calendar/callback");
+      expect(url.searchParams.get("access_type")).toBe("offline");
+      expect(url.searchParams.get("scope")).toBe(SCOPES.join(" "));
+      // The state is bound to the member who started it.
+      await expect(
+        api.finishCalendarConnect({ member: "User 2", state: url.searchParams.get("state")!, code: "c", origin: "https://home.example" }),
+      ).rejects.toThrow(/expired/);
+      const again = new URL(await api.startCalendarConnect("User 1", "https://home.example"));
+      await api.finishCalendarConnect({ member: "User 1", state: again.searchParams.get("state")!, code: "c", origin: "https://home.example" });
+      expect(await api.calendarConnectionStatus()).toMatchObject({ connected: true, member: "User 1" });
+
+      tokenRequests.length = 0;
+      // The saved sign-in wins over the dead Railway variable, with no stale access token reused.
+      expect(await api.syncGoogleCalendars({ force: true })).toMatchObject({ ok: true });
+      expect(tokenRequests).toEqual(["refresh:fresh"]);
+      expect((await api.syncGoogleCalendars({ force: true })).needsReconnect).toBeUndefined();
+
+      // Disconnecting falls back to the variable (and never calls Google's revoke).
+      await api.disconnectCalendar();
+      expect((await api.syncGoogleCalendars({ force: true })).needsReconnect).toBe(true);
+      expect(calls.some((c) => c.path === "/revoke")).toBe(false);
+    } finally {
+      process.env.GOOGLE_REFRESH_TOKEN = "refresh";
+      await api.syncGoogleCalendars({ force: true });
+    }
   });
 });

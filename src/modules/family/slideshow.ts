@@ -20,18 +20,19 @@ import { familySlideshowPhotos } from "./schema";
  * one album). The app copies the picked photos once, at screen size, and
  * keeps them encrypted with DOC_VAULT_KEY. It never sees the rest of the
  * library, and keeps no lasting Google access (the short-lived token is
- * dropped and revoked when the copy finishes). A pick either replaces the
+ * dropped when the copy finishes and runs out within the hour; it is not
+ * revoked at Google, because revoking ends every sign-in the household gave
+ * this OAuth client, calendar sync included: see core/google/oauth.ts). A pick either replaces the
  * whole set or adds to it; single photos can also be uploaded from the
  * device, removed, or replaced one by one.
  *
  * Hosts: accounts.google.com (browser redirect), oauth2.googleapis.com
- * (token, revoke), photospicker.googleapis.com (picker sessions) and
+ * (token), photospicker.googleapis.com (picker sessions) and
  * lh3.googleusercontent.com (the picked photos), all on the allowlist.
  */
 const SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const PICKER = "https://photospicker.googleapis.com/v1";
 const PHOTO_HOST = "lh3.googleusercontent.com";
 const STATE_TTL_MS = 10 * 60_000;
@@ -175,7 +176,7 @@ async function currentPick(): Promise<Pick | null> {
   return ((await getSetting(PICK_KEY)) as Pick | undefined) ?? null;
 }
 
-/** Ends the picker session at Google, revokes the token and forgets both. Photos already copied stay. */
+/** Ends the picker session at Google and forgets the token (never revoked: see core/google/oauth.ts). Photos already copied stay. */
 async function dropPick(opts: { keepCopied?: boolean } = {}): Promise<void> {
   const pick = await currentPick();
   await deleteSetting(PICK_KEY);
@@ -184,11 +185,6 @@ async function dropPick(opts: { keepCopied?: boolean } = {}): Promise<void> {
   if (!opts.keepCopied) await db().delete(familySlideshowPhotos).where(eq(familySlideshowPhotos.batch, pick.batch));
   const token = open(pick.tokenSealed);
   await pickerCall(token, `/sessions/${encodeURIComponent(pick.sessionId)}`, { method: "DELETE" }).catch(() => undefined);
-  await outboundFetch(REVOKE_URL, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token }),
-  }).catch(() => undefined);
 }
 
 export async function cancelPick(): Promise<void> {

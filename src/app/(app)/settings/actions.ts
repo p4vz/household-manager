@@ -34,6 +34,7 @@ import {
   setMailboxSpam,
   startMailConnect,
 } from "@/modules/family/api";
+import { CalendarConnectError, disconnectCalendar, startCalendarConnect, syncGoogleCalendars } from "@/modules/calendar/api";
 import { connectSimplefin, disconnectSimplefin, syncSimplefinNow, viewerFromLabel } from "@/modules/finance/api";
 
 const save = authedAction(AiSettingsSchema, async (settings) => {
@@ -237,6 +238,27 @@ export const disconnectMailboxAction = authedAction(z.object({ id: z.uuid() }), 
   await disconnectMailbox(memberFromLabel(user.owner), input.id);
   revalidatePath("/settings");
   revalidatePath("/family");
+});
+
+// ---- Google Calendar sign-in ----
+
+export const connectCalendarAction = authedAction(z.object({}), async (_input, user): Promise<{ url: string | null; error: string | null }> => {
+  try {
+    return { url: await startCalendarConnect(user.owner, await appOrigin()), error: null };
+  } catch (err) {
+    return { url: null, error: err instanceof CalendarConnectError ? err.message : "Could not start the Google sign-in" };
+  }
+});
+
+export const syncCalendarNowAction = authedAction(z.object({}), async (): Promise<{ ok: boolean; message: string | null }> => {
+  const r = await syncGoogleCalendars({ force: true });
+  revalidatePath("/settings");
+  return { ok: r.ok, message: r.message };
+});
+
+export const disconnectCalendarAction = authedAction(z.object({}), async () => {
+  await disconnectCalendar();
+  revalidatePath("/settings");
 });
 
 // ---- Backups (Google Drive, drive.file) ----

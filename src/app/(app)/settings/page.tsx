@@ -19,6 +19,8 @@ import { householdTimeZone, syncStatus } from "@/modules/finance/api";
 import { MAX_SLIDESHOW_PHOTOS, listMailboxes, memberFromLabel, slideshowPhotoIds, slideshowStatus } from "@/modules/family/api";
 import { MailSettings } from "@/modules/family/ui/mail-settings";
 import { BackupSettings } from "@/components/backup-settings";
+import { CalendarConnectSettings } from "@/components/calendar-connect-settings";
+import { calendarConnectionStatus, googleCalendarConfigured, googleSyncState } from "@/modules/calendar/api";
 import { SlideshowSettings } from "@/components/slideshow-settings";
 import { PushSettings } from "@/components/push-settings";
 import { getPrefs, listDevices, vapidKeys } from "@/core/push/push";
@@ -27,6 +29,9 @@ import { householdTimeZone as zone } from "@/core/time/zoned";
 import {
   connectBankAction,
   connectDriveAction,
+  connectCalendarAction,
+  syncCalendarNowAction,
+  disconnectCalendarAction,
   choosePhotosAction,
   slideshowStepAction,
   cancelPhotosAction,
@@ -82,6 +87,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
   const params = await searchParams;
   const justConnected = params.mail === "connected";
   const backup = await backupStatus();
+  const [calendarConn, calendarConfigured, calendarSync] = await Promise.all([calendarConnectionStatus(), googleCalendarConfigured(), googleSyncState()]);
   const [slideshow, slideshowIds] = await Promise.all([slideshowStatus(), slideshowPhotoIds()]);
   const pushMember = user.owner === "User 1" ? "user1" : "user2";
   const [pushKeys, pushDevices, pushPrefs] = await Promise.all([vapidKeys(), listDevices(pushMember), getPrefs(pushMember)]);
@@ -127,7 +133,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
       <HashTabs
         label="Settings"
         tabs={[
-          { id: "connections", label: "Connections", aliases: ["bank-sync", "email", "backups"] },
+          { id: "connections", label: "Connections", aliases: ["bank-sync", "google-calendar", "email", "backups"] },
           { id: "phone", label: "Phone", aliases: ["notifications", "phone-app"] },
           { id: "kitchen", label: "Kitchen screen", aliases: ["slideshow", "kiosk"] },
           { id: "ai", label: "AI", aliases: ["ai-config", "assistants"] },
@@ -138,6 +144,23 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
             <div id="bank-sync" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
               <h2 className="text-lg font-semibold">Bank sync (SimpleFIN)</h2>
               <BankSyncSettings view={bankView} connect={connectBankAction} syncNow={syncBankNowAction} disconnect={disconnectBankAction} />
+            </div>
+            <div id="google-calendar" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
+              <h2 className="text-lg font-semibold">Google Calendar</h2>
+              <CalendarConnectSettings
+                view={{
+                  connected: calendarConn.connected,
+                  connectedBy: calendarConn.member ? memberDisplayName(calendarConn.member) : null,
+                  connectedAt: calendarConn.connectedAt,
+                  envConfigured: calendarConfigured && !calendarConn.connected,
+                  lastSyncAt: calendarSync.lastSyncAt,
+                  ok: calendarSync.ok,
+                  message: calendarSync.message,
+                  needsReconnect: Boolean(calendarSync.needsReconnect),
+                }}
+                justConnected={params.calendar === "connected"}
+                actions={{ connect: connectCalendarAction, syncNow: syncCalendarNowAction, disconnect: disconnectCalendarAction }}
+              />
             </div>
             <div id="email" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
               <h2 className="text-lg font-semibold">Email for returns</h2>
