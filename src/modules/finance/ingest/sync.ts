@@ -5,6 +5,7 @@ import { db } from "@/core/db/client";
 import { householdTimeZone as tz, zonedParts } from "@/core/time/zoned";
 import { financeAccounts, financeBalanceSnapshots, financeSyncRuns, financeTransactions } from "../schema";
 import { categorizeTransactions } from "../categorize/run";
+import { cleanUpDuplicates } from "./duplicates";
 import type { Viewer } from "../access";
 import { getAccessUrl, newAccountOwner } from "./credentials";
 import { guessAccountKind, kindsCompatible } from "./account-kind";
@@ -80,7 +81,13 @@ export async function syncSimplefin(opts: {
 
   try {
     const data = await (opts.fetcher ?? fetchAccounts)(accessUrl, start, now);
+    const appliedAt = new Date();
     const inserted = await applyAccountSet(data, await newAccountOwner());
+    // One card reported as two accounts keeps each charge once; possible
+    // real double charges are flagged for a person, never removed.
+    await cleanUpDuplicates({ now, since: appliedAt }).catch((err) =>
+      console.error(`[finance] duplicate check failed: ${err instanceof Error ? err.message : err}`),
+    );
     // From history only (no AI here): amount, account, memo, recurrence and
     // past categories. The scheduled run asks Claude about what is left.
     await categorizeTransactions({ ai: false, now }).catch((err) =>
@@ -200,7 +207,7 @@ export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer |
         merchant: normalizeMerchant(description),
         memo: t.memo?.trim() ? stripAccountNumbers(t.memo.trim(), "") || null : null,
         pending: Boolean(t.pending),
-        isTransfer: looksLikeTransfer(`${t.description} ${t.payee ?? ""}`),
+        isTransfer: looksLikeTransfer(`${t.description} ${t.payee ?? ""}`, null, normalizeMerchant(description)),
       };
     });
 

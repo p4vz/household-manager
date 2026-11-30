@@ -37,6 +37,8 @@ import {
   MAX_CARD_IMAGE_BYTES,
   addCardFromPhoto,
   CardPhotoError,
+  dismissMirror,
+  setDoubleChargeStatus,
 } from "@/modules/finance/api";
 
 /** Finance data is read and changed as the signed-in member (private accounts). */
@@ -409,4 +411,19 @@ export async function saveCatalogTermsAction(_prev: CatalogState, form: FormData
   revalidatePath("/finance/rewards/catalog");
   revalidatePath("/finance/rewards");
   return { ok: true, message: "Saved" };
+}
+
+const notACopy = authedAction(z.object({ accountId: z.uuid() }), ({ accountId }, user) => dismissMirror(as(user), accountId));
+export async function notACopyAction(form: FormData) {
+  await notACopy({ accountId: String(form.get("accountId") ?? "") });
+  revalidatePath("/finance", "layout");
+}
+
+const doubleCharge = authedAction(z.object({ id: z.uuid(), status: z.enum(["fine", "disputed"]) }), ({ id, status }, user) =>
+  setDoubleChargeStatus(as(user), id, status),
+);
+export async function doubleChargeAction(form: FormData) {
+  await doubleCharge({ id: String(form.get("id") ?? ""), status: String(form.get("status") ?? "") as "fine" | "disputed" });
+  revalidatePath("/finance", "layout");
+  revalidatePath("/");
 }
