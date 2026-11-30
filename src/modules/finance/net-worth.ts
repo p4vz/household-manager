@@ -28,7 +28,7 @@ export function scopeOwners(viewer: Viewer, scope: NetWorthScope): Owner[] {
 
 const MONTHS = 24;
 
-export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: string): Promise<NetWorth & { missingBalances: string[] }> {
+export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: string, includeHome = false): Promise<NetWorth & { missingBalances: string[] }> {
   const owners = scopeOwners(viewer, scope);
   const accountRows = await db()
     .select({
@@ -50,6 +50,7 @@ export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: stri
     owner: a.owner,
     kind: a.kind,
     name: name(a),
+    aliases: [a.officialName, a.bankName].filter(Boolean).join(" "),
     balance: a.balance!,
     balanceOn: a.balanceDate ? zonedParts(a.balanceDate, householdTimeZone()).date : today,
   }));
@@ -68,7 +69,7 @@ export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: stri
   const values = items.length
     ? await db().select().from(financeNetWorthValues).where(inArray(financeNetWorthValues.itemId, items.map((i) => i.id)))
     : [];
-  const result = computeNetWorth({ owners, accounts, snapshots, txns, items, values, today, months: MONTHS });
+  const result = computeNetWorth({ owners, accounts, snapshots, txns, items, values, today, months: MONTHS, includeHome });
   return { ...result, missingBalances: accountRows.filter((a) => a.balance == null).map(name) };
 }
 

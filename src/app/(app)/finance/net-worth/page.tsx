@@ -83,8 +83,11 @@ export default async function NetWorthPage({ searchParams }: PageProps<"/finance
   const sp = await searchParams;
   const message = typeof sp.m === "string" ? sp.m : null;
   const scope = SCOPES.find((s) => s === sp.s) ?? "joint";
+  // The house and mortgage are left out unless asked for: no current home value (Pavel, 2026-11-30).
+  const includeHome = sp.home === "1";
+  const href = (s: NetWorthScope, home = includeHome) => `/finance/net-worth?s=${s}${home ? "&home=1" : ""}`;
   const today = householdToday();
-  const [nw, items] = await Promise.all([netWorth(viewer, scope, today), listNetWorthItems(viewer)]);
+  const [nw, items] = await Promise.all([netWorth(viewer, scope, today, includeHome), listNetWorthItems(viewer)]);
   const owners: Owner[] = ["joint", viewer];
   const scopeLabel = (s: NetWorthScope) => (s === "joint" ? "Joint" : s === "mine" ? OWNER_LABELS[viewer] : `Joint + ${OWNER_LABELS[viewer]}`);
   const first = nw.history[0];
@@ -99,12 +102,31 @@ export default async function NetWorthPage({ searchParams }: PageProps<"/finance
         </p>
         <nav className="flex gap-3 text-sm">
           {SCOPES.map((s) => (
-            <Link key={s} href={`/finance/net-worth?s=${s}`} className={s === scope ? "font-semibold underline" : "underline opacity-70"}>
+            <Link key={s} href={href(s)} className={s === scope ? "font-semibold underline" : "underline opacity-70"}>
               {scopeLabel(s)}
             </Link>
           ))}
         </nav>
       </div>
+
+      <p className="rounded-lg border px-4 py-2 text-sm">
+        {includeHome ? (
+          <>
+            The house and mortgage are counted.{" "}
+            <Link href={href(scope, false)} className="underline">
+              Leave them out
+            </Link>
+          </>
+        ) : (
+          <>
+            The house and mortgage are left out, since there is no current estimate of the house&apos;s value.
+            {nw.leftOut.length > 0 && <> Set aside: {nw.leftOut.map((l) => `${l.name} ${money(l.value)}`).join(", ")}.</>}{" "}
+            <Link href={href(scope, true)} className="underline">
+              Include them
+            </Link>
+          </>
+        )}
+      </p>
 
       {message && (
         <p role="status" className="rounded-lg border border-foreground/30 bg-muted px-4 py-2 text-sm">
