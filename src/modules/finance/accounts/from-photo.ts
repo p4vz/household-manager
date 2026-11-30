@@ -67,7 +67,10 @@ async function catalogProductFor(id: CardIdentification): Promise<string> {
 export type NewCardInput = {
   viewer: Viewer;
   owner: Owner;
+  /** The covered front: what Claude reads the card's name from. */
   image: Buffer;
+  /** The covered front and back together, kept as the card's picture; the front alone when absent. */
+  picture?: Buffer | null;
   nickname: string | null;
   last4: string | null;
 };
@@ -99,7 +102,7 @@ export async function addCardFromPhoto(input: NewCardInput) {
       kind: id.business ? "business_credit" : "credit",
     })
     .returning({ id: financeAccounts.id });
-  await storeAccountImage(account.id, input.image, input.viewer);
+  await storeAccountImage(account.id, input.picture ?? input.image, input.viewer);
   // Starts the card's reward profile from the catalog terms when there are any.
   await linkCardToCatalog(account.id, productId);
 

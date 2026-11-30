@@ -11,6 +11,7 @@ import { guessAccountKind, kindsCompatible } from "./account-kind";
 import { refreshGuessedKinds } from "./kinds";
 import { looksLikeTransfer, normalizeMerchant } from "./merchant";
 import { extractLast4, stripAccountNumbers } from "./redact";
+import { nameSimilarity } from "../review/reconcile";
 import { MIN_MANUAL_SYNC_INTERVAL_MS, MIN_SYNC_INTERVAL_MS, STALE_RUN_MS } from "./schedule";
 import { fetchAccounts, type SimplefinAccountSet } from "./simplefin";
 
@@ -106,27 +107,51 @@ function isoDay(unixSeconds: number): string {
 }
 
 /**
- * A card added by hand (from a photo, before the bank sync knew it) becomes
- * the synced account when exactly one unsynced account has the same last
- * four digits, so it keeps its picture, owner and rewards setup.
+ * An account the bank sync doesn't know yet joins one the household already
+ * has, so it keeps its history, picture, owner and rewards setup:
+ * - a card added by hand (from a photo) or a CSV account with the same last
+ *   four digits, when exactly one unsynced account has them;
+ * - otherwise a CSV-only account with no last 4 whose name matches (every
+ *   meaningful word of the shorter name in the other), when exactly one does
+ *   (Pavel, 2026-11-30: Simplifi imports carry no last 4).
+ * Never a bank account with a card.
  */
-async function adoptManualAccount(simplefinId: string, last4: string, name: string) {
+async function adoptExistingAccount(simplefinId: string, last4: string | null, name: string) {
   const [known] = await db().select({ id: financeAccounts.id }).from(financeAccounts).where(eq(financeAccounts.simplefinId, simplefinId));
   if (known) return;
-  const matches = await db()
-    .select({ id: financeAccounts.id, kind: financeAccounts.kind })
+  const kind = guessAccountKind(name);
+  if (last4) {
+    const matches = await db()
+      .select({ id: financeAccounts.id, kind: financeAccounts.kind })
+      .from(financeAccounts)
+      .where(and(isNull(financeAccounts.simplefinId), eq(financeAccounts.last4, last4)));
+    // A checking account and a card can share last 4 digits: never join a bank account to a card.
+    if (matches.length === 1 && kindsCompatible(matches[0].kind, kind)) {
+      await db().update(financeAccounts).set({ simplefinId }).where(eq(financeAccounts.id, matches[0].id));
+      return;
+    }
+    if (matches.length > 0) return;
+  }
+  const unnumbered = await db()
+    .select({ id: financeAccounts.id, kind: financeAccounts.kind, bankName: financeAccounts.bankName, displayName: financeAccounts.displayName, officialName: financeAccounts.officialName })
     .from(financeAccounts)
-    .where(and(isNull(financeAccounts.simplefinId), eq(financeAccounts.last4, last4)));
-  // A checking account and a card can share last 4 digits: never join a bank account to a card.
-  if (matches.length !== 1 || !kindsCompatible(matches[0].kind, guessAccountKind(name))) return;
-  await db().update(financeAccounts).set({ simplefinId }).where(eq(financeAccounts.id, matches[0].id));
+    .where(and(isNull(financeAccounts.simplefinId), isNull(financeAccounts.last4)));
+  const bankName = stripAccountNumbers(name);
+  const same = unnumbered.filter(
+    (a) => kindsCompatible(a.kind, kind) && [a.bankName, a.officialName, a.displayName].some((n) => n && nameSimilarity(n, bankName) === 1),
+  );
+  if (same.length !== 1) return;
+  await db()
+    .update(financeAccounts)
+    .set({ simplefinId, ...(last4 ? { last4 } : {}) })
+    .where(eq(financeAccounts.id, same[0].id));
 }
 
 export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer | "joint" = "joint"): Promise<number> {
   let inserted = 0;
   for (const acct of data.accounts) {
     const last4 = extractLast4(acct.name);
-    if (last4) await adoptManualAccount(acct.id, last4, acct.name);
+    await adoptExistingAccount(acct.id, last4, acct.name);
     const [account] = await db()
       .insert(financeAccounts)
       .values({

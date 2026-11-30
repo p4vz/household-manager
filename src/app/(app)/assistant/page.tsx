@@ -5,6 +5,8 @@ import { toCard } from "@/assistant/view";
 import { ChangesetCard } from "@/components/assistant/changeset-card";
 import { Composer } from "@/components/assistant/composer";
 import { requireUserOrRedirect } from "@/core/auth/guard";
+import { listAccounts, viewerFromLabel } from "@/modules/finance/api";
+import { CardChip, cardsNamedIn } from "@/modules/finance/ui/card-chip";
 import {
   applyChangesetAction,
   discardChangesetAction,
@@ -20,6 +22,8 @@ export default async function AssistantPage({ searchParams }: PageProps<"/assist
   const { c } = await searchParams;
   const id = typeof c === "string" && /^[0-9a-f-]{36}$/i.test(c) ? c : null;
   const [conversations, convo] = await Promise.all([listConversations(user.email), id ? conversationView(user, id) : null]);
+  // Card pictures next to answers that name a card (for "which card should I use?"). Shown here only, never sent to Claude.
+  const accounts = convo ? await listAccounts(viewerFromLabel(user.owner)) : [];
 
   return (
     <div className="grid gap-6 md:grid-cols-[14rem_1fr]">
@@ -56,6 +60,13 @@ export default async function AssistantPage({ searchParams }: PageProps<"/assist
           {convo?.messages.map((m, i) => (
             <li key={i} className={m.role === "user" ? "ml-auto max-w-[85%] rounded-lg bg-foreground/5 px-3 py-2" : "max-w-full"}>
               <p className="whitespace-pre-wrap text-sm">{m.text}</p>
+              {m.role !== "user" && accounts.length ? (
+                <div className="mt-2 flex flex-wrap gap-3 text-xs">
+                  {cardsNamedIn(m.text, accounts).map((c) => (
+                    <CardChip key={c.image} name={c.name} image={c.image} />
+                  ))}
+                </div>
+              ) : null}
               {m.changesetId && convo.changesets[m.changesetId] && (
                 <ChangesetCard set={toCard(convo.changesets[m.changesetId])} actions={actions} />
               )}
