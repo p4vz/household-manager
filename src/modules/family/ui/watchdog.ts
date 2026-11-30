@@ -8,13 +8,16 @@
  * - renders have stopped arriving for STALL_MS while the server answers
  *   pings (a stuck router, a dead Server Action, a deploy that left the old
  *   page's code behind), or
- * - the connection came back after an outage (one reload, to get a clean
- *   page and fresh data), or
  * - it is the nightly fresh start (NIGHTLY_HOUR, household time), which
  *   clears slow memory leaks on a screen that runs for weeks.
  *
+ * Every full reload throws the browser out of full screen, so the watchdog
+ * avoids them where it can. When the connection comes back after an outage
+ * it only asks for fresh data (a soft refresh, no reload); if renders still
+ * don't arrive, the stall rule reloads later.
+ *
  * It never reloads while offline: a reload would only land on the offline
- * page. Instead it pings with backoff (15 s doubling to 5 min) and reloads
+ * page. Instead it pings with backoff (15 s doubling to 5 min) and refreshes
  * once a ping succeeds. Reloads are capped at MAX_RELOADS per RELOAD_WINDOW_MS
  * so a broken server cannot put the screen into a reload loop.
  */
@@ -24,6 +27,10 @@ export const PING_MAX_MS = 5 * 60_000;
 export const MAX_RELOADS = 3;
 export const RELOAD_WINDOW_MS = 15 * 60_000;
 export const NIGHTLY_HOUR = 3;
+/** A new deploy waits for the screen to be left alone this long before it loads... */
+export const UPDATE_IDLE_MS = 60_000;
+/** ...but never longer than this. */
+export const UPDATE_MAX_WAIT_MS = 10 * 60_000;
 
 export type WatchdogState = {
   /** Last time a fresh server render arrived (client clock). */
@@ -40,7 +47,11 @@ export type WatchdogState = {
   loadedAt: number;
 };
 
-export type Decision = { action: "none" } | { action: "reload"; reason: "stalled" | "back-online" | "nightly" } | { action: "wait"; reason: "offline" | "too-many-reloads" };
+export type Decision =
+  | { action: "none" }
+  | { action: "refresh"; reason: "back-online" }
+  | { action: "reload"; reason: "stalled" | "nightly" }
+  | { action: "wait"; reason: "offline" | "too-many-reloads" };
 
 export function nextPingDelay(failedPings: number): number {
   return Math.min(PING_MAX_MS, PING_MIN_MS * 2 ** Math.max(0, failedPings));
@@ -54,15 +65,28 @@ export function isNightlyReloadDue(now: number, loadedAt: number, hourInHousehol
 export function decide(s: WatchdogState, now: number, hourInHousehold: number): Decision {
   if (!s.online) return { action: "wait", reason: "offline" };
 
+  // Back online: fresh data without a reload (keeps full screen).
+  if (s.offlineSince !== null) return { action: "refresh", reason: "back-online" };
+
   const recent = s.reloads.filter((t) => now - t < RELOAD_WINDOW_MS);
   const capped = recent.length >= MAX_RELOADS;
 
-  let reason: "stalled" | "back-online" | "nightly" | null = null;
-  if (s.offlineSince !== null) reason = "back-online";
-  else if (now - s.lastRenderAt > STALL_MS) reason = "stalled";
+  let reason: "stalled" | "nightly" | null = null;
+  if (now - s.lastRenderAt > STALL_MS) reason = "stalled";
   else if (isNightlyReloadDue(now, s.loadedAt, hourInHousehold)) reason = "nightly";
 
   if (!reason) return { action: "none" };
   if (capped) return { action: "wait", reason: "too-many-reloads" };
   return { action: "reload", reason };
+}
+
+/**
+ * A newer build is live. Loading it needs a full reload (which leaves full
+ * screen), and Next.js would force one on the next background refresh at a
+ * random moment anyway. So the kiosk stops refreshing and loads the new build
+ * once nobody has touched the screen for UPDATE_IDLE_MS, or after
+ * UPDATE_MAX_WAIT_MS at the latest.
+ */
+export function shouldApplyUpdate(noticedAt: number, lastTouchAt: number, now: number): boolean {
+  return now - lastTouchAt >= UPDATE_IDLE_MS || now - noticedAt >= UPDATE_MAX_WAIT_MS;
 }
