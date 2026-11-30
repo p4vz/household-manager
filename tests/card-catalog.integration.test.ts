@@ -138,6 +138,8 @@ describe("card catalog", () => {
 
   it("runs only in the 6 AM slot and caps cards per run", async () => {
     lookupReturns({});
+    expect(api.isCatalogRefreshSlot(new Date("2026-11-20T15:00:00Z"))).toBe(false);
+    expect(api.isCatalogRefreshSlot(NOW)).toBe(true);
     expect(await api.runCatalogRefreshIfDue(new Date("2026-11-20T15:00:00Z"))).toMatchObject({ status: "skipped" });
     const res = await api.runCatalogRefreshIfDue(NOW);
     expect(res).toMatchObject({ status: "ok", checked: 6 });
