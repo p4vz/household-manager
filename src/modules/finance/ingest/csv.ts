@@ -361,7 +361,7 @@ export function parseSimplifiCsv(text: string): ParsedCsv {
       subcategory,
       notes: cell(r, col.notes).trim() || null,
       isTransfer:
-        looksLikeTransfer(description, category) ||
+        looksLikeTransfer(description, category, normalizeMerchant(description)) ||
         /^(yes|y|true|1|excluded)$/i.test(cell(r, col.exclusion).trim()),
       pending: state === "pending",
     });

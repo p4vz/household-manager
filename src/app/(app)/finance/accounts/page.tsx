@@ -18,7 +18,7 @@ import {
 import { CardPictureUpload } from "@/modules/finance/ui/card-picture";
 import { multipliersText, offerText } from "@/modules/finance/ui/catalog-format";
 import { NewCardFromPhoto } from "@/modules/finance/ui/new-card-from-photo";
-import { addCardFromPhotoAction, removeCardPictureAction, updateAccountAction, uploadCardPictureAction } from "../actions";
+import { addCardFromPhotoAction, notACopyAction, removeCardPictureAction, updateAccountAction, uploadCardPictureAction } from "../actions";
 
 const input = "w-full rounded border bg-transparent px-2 py-1";
 
@@ -134,6 +134,20 @@ export default async function AccountsPage() {
                     )}
                     {!a.active ? <Badge variant="outline">Inactive</Badge> : null}
                   </div>
+                  {a.mirrorOfId && a.visible ? (
+                    <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/50 p-2 text-xs">
+                      <span>
+                        The bank reports this card twice. Its charges are also on{" "}
+                        <b>{mirrorName(accounts.find((x) => x.id === a.mirrorOfId))}</b>, so they are counted once, there.
+                      </span>
+                      {a.canEdit ? (
+                        <form action={notACopyAction} className="ml-auto">
+                          <input type="hidden" name="accountId" value={a.id} />
+                          <button className="rounded border px-2 py-0.5">Not a copy</button>
+                        </form>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   {a.canEdit ? (
                     <form action={updateAccountAction} className="grid gap-2 sm:grid-cols-2">
@@ -193,6 +207,11 @@ export default async function AccountsPage() {
       })}
     </section>
   );
+}
+
+function mirrorName(a: { displayName: string | null; officialNameShown: string; last4: string | null } | undefined) {
+  if (!a) return "another account";
+  return `${a.displayName ?? a.officialNameShown}${a.last4 ? ` ··${a.last4}` : ""}`;
 }
 
 type CatalogEntry = Awaited<ReturnType<typeof cardCatalog>>[number];

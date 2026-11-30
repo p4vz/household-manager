@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { decide, MAX_RELOADS, nextPingDelay, PING_MAX_MS, PING_MIN_MS, STALL_MS, type WatchdogState } from "@/modules/family/ui/watchdog";
+import {
+  decide,
+  MAX_RELOADS,
+  nextPingDelay,
+  PING_MAX_MS,
+  PING_MIN_MS,
+  shouldApplyUpdate,
+  STALL_MS,
+  UPDATE_IDLE_MS,
+  UPDATE_MAX_WAIT_MS,
+  type WatchdogState,
+} from "@/modules/family/ui/watchdog";
 
 const T0 = 1_000_000_000;
 const base = (over: Partial<WatchdogState> = {}): WatchdogState => ({
@@ -25,8 +36,17 @@ describe("kiosk watchdog", () => {
     expect(decide(base({ online: false, offlineSince: T0 }), T0 + 60 * 60_000, 14)).toEqual({ action: "wait", reason: "offline" });
   });
 
-  it("reloads once when the connection comes back", () => {
-    expect(decide(base({ offlineSince: T0 }), T0 + 10 * 60_000, 14)).toEqual({ action: "reload", reason: "back-online" });
+  it("only refreshes data (no reload, so full screen stays) when the connection comes back", () => {
+    expect(decide(base({ offlineSince: T0 }), T0 + 10 * 60_000, 14)).toEqual({ action: "refresh", reason: "back-online" });
+  });
+
+  it("loads a new deploy once the screen is left alone, or after a cap", () => {
+    expect(shouldApplyUpdate(T0, T0, T0 + 10_000)).toBe(false);
+    expect(shouldApplyUpdate(T0, T0, T0 + UPDATE_IDLE_MS)).toBe(true);
+    // Kept busy: still loads after the cap.
+    const busy = T0 + UPDATE_MAX_WAIT_MS - 1000;
+    expect(shouldApplyUpdate(T0, busy, T0 + UPDATE_MAX_WAIT_MS - 1)).toBe(false);
+    expect(shouldApplyUpdate(T0, busy, T0 + UPDATE_MAX_WAIT_MS)).toBe(true);
   });
 
   it("caps reloads so a broken server cannot cause a reload loop", () => {

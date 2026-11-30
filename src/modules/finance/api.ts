@@ -179,6 +179,8 @@ export async function listAccounts(viewer: Viewer) {
       currency: financeAccounts.currency,
       linked: financeAccounts.simplefinId,
       simplefinStartDate: financeAccounts.simplefinStartDate,
+      /** Set when the bank reports this card twice: the account it repeats. */
+      mirrorOfId: financeAccounts.mirrorOfId,
       catalogProduct: sql<string | null>`${financeCardCatalog.issuer} || ' ' || ${financeCardCatalog.name}`,
     })
     .from(financeAccounts)
@@ -203,6 +205,18 @@ export async function listAccounts(viewer: Viewer) {
     };
   });
 }
+
+/**
+ * "This is not a copy": an account marked as repeating another one's charges
+ * goes back to normal and is never marked again. Charges already removed can
+ * be restored from the Finance review's change log.
+ */
+export async function dismissMirror(viewer: Viewer, id: string) {
+  await assertVisibleAccount(viewer, id);
+  await db().update(financeAccounts).set({ mirrorOfId: null, mirrorDismissed: true }).where(eq(financeAccounts.id, id));
+}
+
+export { doubleCharges, setDoubleChargeStatus, type DoubleCharge } from "./review/double-charges";
 
 export type AccountPatch = {
   displayName: string | null;

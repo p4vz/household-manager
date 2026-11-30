@@ -89,6 +89,15 @@ export const financeAccounts = pgTable(
     balanceDate: timestamp("balance_date", { withTimezone: true }),
     /** First date covered by SimpleFIN. CSV rows on/after it are skipped. */
     simplefinStartDate: date("simplefin_start_date"),
+    /**
+     * Some banks report one card twice through SimpleFIN, e.g. Wells Fargo
+     * lists the Signify account and the card on it as two accounts with the
+     * same charges a day apart. Such a copy points at the account it repeats;
+     * charges found in both are kept only there (./ingest/duplicates.ts).
+     */
+    mirrorOfId: uuid("mirror_of_id"),
+    /** A person said this account is not a copy: never mark it again. */
+    mirrorDismissed: boolean("mirror_dismissed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("finance_accounts_simplefin_uq").on(t.simplefinId)],
@@ -135,6 +144,32 @@ export const financeTransactions = pgTable(
     uniqueIndex("finance_txn_external_uq").on(t.accountId, t.source, t.externalId),
     index("finance_txn_date_idx").on(t.postedDate),
   ],
+);
+
+/**
+ * Possible double charges: two charges on one account, same merchant and
+ * amount, a day or two apart, both reported by the bank. Real double charges
+ * happen, so they are never removed automatically; a member marks each pair
+ * fine or being disputed. `secondId` is the later of the two.
+ */
+export const DOUBLE_CHARGE_STATUSES = ["open", "fine", "disputed"] as const;
+export type DoubleChargeStatus = (typeof DOUBLE_CHARGE_STATUSES)[number];
+
+export const financeDoubleCharges = pgTable(
+  "finance_double_charges",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    firstId: uuid("first_id")
+      .notNull()
+      .references(() => financeTransactions.id, { onDelete: "cascade" }),
+    secondId: uuid("second_id")
+      .notNull()
+      .references(() => financeTransactions.id, { onDelete: "cascade" }),
+    status: text("status", { enum: DOUBLE_CHARGE_STATUSES }).notNull().default("open"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("finance_double_charges_pair_uq").on(t.firstId, t.secondId)],
 );
 
 /**

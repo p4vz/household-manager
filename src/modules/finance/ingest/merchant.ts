@@ -29,8 +29,16 @@ function titleCase(s: string): string {
 const TRANSFER_HINTS =
   /\b(transfer|xfer|payment thank you|autopay|auto pay|online payment|credit card payment|epay|mobile payment)\b/i;
 
-export function looksLikeTransfer(description: string, category?: string | null): boolean {
+/**
+ * Banks name a card payment after the card: "American Express Credit Card",
+ * "Synchrony Credit Card". Paying a card moves money between household
+ * accounts; the spending is the card's own charges.
+ */
+const CARD_PAYMENT = /\bcredit card$/i;
+
+export function looksLikeTransfer(description: string, category?: string | null, merchant?: string | null): boolean {
   if (category && /^(transfer|credit card payment|transfers?)\b/i.test(category)) return true;
+  if (merchant && CARD_PAYMENT.test(merchant.trim())) return true;
   return TRANSFER_HINTS.test(description);
 }
 

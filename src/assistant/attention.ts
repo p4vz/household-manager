@@ -3,6 +3,7 @@ import { kioskCalendar } from "@/modules/calendar/api";
 import { choreBoard, listReturns } from "@/modules/family/api";
 import {
   budgetOverview,
+  doubleCharges,
   houseQuestions,
   largePurchases,
   largeThreshold,
@@ -139,13 +140,23 @@ async function returnsGroup(today: string): Promise<AttentionGroup> {
 
 async function moneyGroup(viewer: Viewer, today: string, now: Date): Promise<AttentionGroup> {
   const threshold = await largeThreshold(viewer);
-  const [large, questions, budget, bonuses] = await Promise.all([
+  const [large, questions, budget, bonuses, doubles] = await Promise.all([
     largePurchases(viewer, threshold, 1),
     houseQuestions(viewer, { limit: 1 }),
     budgetOverview(viewer, now),
     signupBonusOverview(viewer, now),
+    doubleCharges(viewer, { statuses: ["open"] }),
   ]);
   const items: AttentionItem[] = [];
+  if (doubles.length > 0) {
+    items.push({
+      key: "double-charges",
+      title: `${plural(doubles.length, "possible double charge")} to check`,
+      detail: "Same amount at the same place, twice within two days",
+      href: "/finance#double-charges",
+      tone: "soon",
+    });
+  }
   if (large.openCount > 0) {
     items.push({
       key: "large",

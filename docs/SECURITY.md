@@ -204,12 +204,28 @@ Lock the phone itself down too, so kids can't leave the browser:
 4. Optional: turn off "Install unknown apps" and set Google Play to ask
    for authentication on every purchase.
 
+Full screen that survives reloads: in Chrome, every page reload leaves
+the Fullscreen API's full screen, and Android only allows it back after a
+tap (the kiosk re-enters it on the next tap). To never drop out, run the
+screen as the installed Kitchen app (its manifest asks for full screen,
+which no reload undoes): on the wall phone uninstall the Household app,
+open `/kiosk` in Chrome and use ⋮ → Install app / Add to Home screen, then
+pin that app. Fully Kiosk Browser works too (its own full screen; leave
+its "reload on reconnect" off, the watchdog handles that). In either the
+⛶ button hides itself.
+
 `useKioskWatchdog()` keeps it alive unattended (rules in
-`src/modules/family/ui/watchdog.ts`): it reloads when fresh renders stop
-for 3 minutes while the server still answers, once when the connection
-comes back, and once a night at 3 AM. While offline it never reloads; it
-pings a static file with backoff (15 s up to 5 min) and shows "Offline,
-reconnecting". At most 3 watchdog reloads per 15 minutes. If the page is
+`src/modules/family/ui/watchdog.ts`), avoiding full reloads where it can:
+it reloads when fresh renders stop for 3 minutes while the server still
+answers and once a night at 3 AM; when the connection comes back it only
+refreshes the data. The 30-second background refresh first reads
+`/version.json`: if that fails it skips the round (Next.js would turn a
+failed refresh into a full page load), and when a new deploy is live it
+holds refreshes and loads the new build after a minute without a touch
+(10 minutes at most), instead of letting Next.js reload mid-use. While
+offline it never reloads; it pings a static file with backoff (15 s up to
+5 min) and shows "Offline, reconnecting". At most 3 reloads per 15
+minutes. If the page is
 opened with no connection, the service worker serves
 `/kiosk-offline.html`, which retries `/kiosk` every 30 s by itself.
 

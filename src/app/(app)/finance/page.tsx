@@ -1,13 +1,14 @@
 import Link from "next/link";
 import { requireUserOrRedirect } from "@/core/auth/guard";
-import { dashboardData, syncStatus, viewerFromLabel } from "@/modules/finance/api";
+import { dashboardData, doubleCharges, syncStatus, viewerFromLabel } from "@/modules/finance/api";
 import { FinanceDashboard } from "@/modules/finance/ui/dashboard";
-import { drillDownAction } from "./actions";
+import { DoubleCharges } from "@/modules/finance/ui/double-charges";
+import { doubleChargeAction, drillDownAction } from "./actions";
 
 export default async function FinancePage() {
   const user = await requireUserOrRedirect();
   const viewer = viewerFromLabel(user.owner);
-  const [{ connection, runs }, data] = await Promise.all([syncStatus(), dashboardData(viewer)]);
+  const [{ connection, runs }, data, doubles] = await Promise.all([syncStatus(), dashboardData(viewer), doubleCharges(viewer)]);
   const last = runs[0];
   return (
     <section className="space-y-6">
@@ -26,6 +27,7 @@ export default async function FinancePage() {
           {last.messages.map((m, i) => <li key={i}>{m}</li>)}
         </ul>
       ) : null}
+      <DoubleCharges rows={doubles} action={doubleChargeAction} />
       <FinanceDashboard {...data} viewer={viewer} drillDown={drillDownAction} />
     </section>
   );

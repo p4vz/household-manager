@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MAX_RELOADS, RELOAD_WINDOW_MS } from "./watchdog";
 import { decide, nextPingDelay, type WatchdogState } from "./watchdog";
 
 const CHECK_MS = 15_000;
@@ -45,13 +46,39 @@ function hourIn(tz: string, at: Date): number {
 
 /**
  * Keeps the kitchen screen alive without anyone touching it (see watchdog.ts
- * for the rules). `renderedAt` changes on every fresh server render. Returns
- * whether the screen is offline, for a small notice in the header.
+ * for the rules). `renderedAt` changes on every fresh server render;
+ * `refresh` asks for fresh data without reloading. Returns whether the
+ * screen is offline (for a small notice in the header), `keepAlive` for when
+ * the shell holds refreshes on purpose while the server is reachable, and
+ * `reloadForUpdate` to load a new deploy (counted against the reload cap).
  */
-export function useKioskWatchdog(renderedAt: number, tz: string): { offline: boolean } {
+export function useKioskWatchdog(
+  renderedAt: number,
+  tz: string,
+  refresh: () => void,
+): { offline: boolean; keepAlive: () => void; reloadForUpdate: () => boolean } {
   const [offline, setOffline] = useState(false);
   const state = useRef<WatchdogState | null>(null);
   const nextPingAt = useRef(0);
+  const refreshRef = useRef(refresh);
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+
+  const keepAlive = useCallback(() => {
+    if (state.current) state.current.lastRenderAt = Date.now();
+  }, []);
+
+  const reloadForUpdate = useCallback(() => {
+    const s = state.current;
+    if (!s) return false;
+    const now = Date.now();
+    if (s.reloads.filter((t) => now - t < RELOAD_WINDOW_MS).length >= MAX_RELOADS) return false;
+    s.reloads = [...s.reloads, now];
+    saveReloads(s.reloads);
+    console.warn("[kiosk] loading a new deploy");
+    return true;
+  }, []);
 
   // A new server render: the page is alive.
   useEffect(() => {
@@ -108,6 +135,14 @@ export function useKioskWatchdog(renderedAt: number, tz: string): { offline: boo
         nextPingAt.current = Date.now() + nextPingDelay(0);
         d = { action: "wait", reason: "offline" };
       }
+      if (d.action === "refresh") {
+        // Back online: new data, same page (full screen survives).
+        s.offlineSince = null;
+        s.lastRenderAt = Date.now();
+        console.warn("[kiosk] back online: refreshing");
+        refreshRef.current();
+        return;
+      }
       if (d.action !== "reload" || stopped) return;
       reloading = true;
       s.reloads = [...s.reloads, Date.now()];
@@ -144,5 +179,5 @@ export function useKioskWatchdog(renderedAt: number, tz: string): { offline: boo
     };
   }, [tz]);
 
-  return { offline };
+  return { offline, keepAlive, reloadForUpdate };
 }
