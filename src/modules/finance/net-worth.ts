@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, gt, inArray } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 import { db } from "@/core/db/client";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { canSeeOwner, type Viewer } from "./access";
@@ -42,7 +42,8 @@ export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: stri
       balanceDate: financeAccounts.balanceDate,
     })
     .from(financeAccounts)
-    .where(and(inArray(financeAccounts.owner, owners), eq(financeAccounts.active, true)));
+    // A copy of another account (one card reported twice) would count its balance twice.
+    .where(and(inArray(financeAccounts.owner, owners), eq(financeAccounts.active, true), isNull(financeAccounts.mirrorOfId)));
   const name = (a: (typeof accountRows)[number]) => a.displayName ?? a.officialName ?? a.bankName;
   const withBalance = accountRows.filter((a) => a.balance != null);
   const accounts = withBalance.map((a) => ({
