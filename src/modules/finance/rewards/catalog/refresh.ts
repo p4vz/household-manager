@@ -220,8 +220,13 @@ export async function dueCatalogProducts(now = new Date()) {
 }
 
 /** Daily cron slot. Checks up to MAX_PER_RUN due cards, one at a time. */
+/** True in the daily refresh hour (household time). */
+export function isCatalogRefreshSlot(now = new Date()): boolean {
+  return localHour(now, householdTimeZone()) === REFRESH_HOUR;
+}
+
 export async function runCatalogRefreshIfDue(now = new Date()) {
-  if (localHour(now, householdTimeZone()) !== REFRESH_HOUR) return { status: "skipped" as const, reason: "Not the refresh slot" };
+  if (!isCatalogRefreshSlot(now)) return { status: "skipped" as const, reason: "Not the refresh slot" };
   if (!(await aiConfigured())) return { status: "skipped" as const, reason: "No AI provider key configured" };
   await ensureCatalogSeeded();
   const due = (await dueCatalogProducts(now)).slice(0, MAX_PER_RUN);

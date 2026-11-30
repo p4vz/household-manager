@@ -45,7 +45,7 @@ import {
   rejectCatalogChange,
   saveCatalogTermsByUser,
 } from "./rewards/catalog/store";
-import { refreshCatalogProduct, runCatalogRefreshIfDue } from "./rewards/catalog/refresh";
+import { isCatalogRefreshSlot, refreshCatalogProduct, runCatalogRefreshIfDue } from "./rewards/catalog/refresh";
 import { commitCsvImport, previewCsvImport, type AccountMapping } from "./ingest/import";
 import { claimAccessUrl } from "./ingest/simplefin";
 import { syncSimplefin } from "./ingest/sync";
@@ -477,6 +477,7 @@ export {
   listCatalogChanges,
   addCatalogProduct,
   saveCatalogTermsByUser,
+  isCatalogRefreshSlot,
   runCatalogRefreshIfDue,
 };
 
