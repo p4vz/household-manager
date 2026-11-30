@@ -123,6 +123,10 @@ describe("net worth", () => {
     const all = computeNetWorth({ ...input, includeHome: true });
     expect(all.total).toBe(4000 - 10000 - 400000 + 500000);
     expect(all.leftOut).toEqual([]);
+    // Menu choices win over the default either way.
+    const chosen = computeNetWorth({ ...input, choices: { "i:h": true, "a:l": true, "a:v": false } });
+    expect(chosen.total).toBe(4000 - 400000 + 500000);
+    expect(chosen.leftOut.map((l) => l.key)).toEqual(["a:v"]);
   });
 
   it("lists month ends then today", () => {

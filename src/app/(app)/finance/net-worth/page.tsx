@@ -16,7 +16,7 @@ import {
   type Owner,
 } from "@/modules/finance/api";
 import { NetWorthChart } from "@/modules/finance/ui/net-worth-chart";
-import { addItemFormAction, deleteItemFormAction, setValueFormAction, updateItemFormAction } from "./actions";
+import { addItemFormAction, chooseFormAction, deleteItemFormAction, setValueFormAction, updateItemFormAction } from "./actions";
 
 const input = "min-h-10 rounded-lg border bg-transparent px-2";
 const button = "min-h-9 rounded-lg border px-3 text-sm disabled:opacity-50";
@@ -83,11 +83,8 @@ export default async function NetWorthPage({ searchParams }: PageProps<"/finance
   const sp = await searchParams;
   const message = typeof sp.m === "string" ? sp.m : null;
   const scope = SCOPES.find((s) => s === sp.s) ?? "joint";
-  // The house and mortgage are left out unless asked for: no current home value (Pavel, 2026-11-30).
-  const includeHome = sp.home === "1";
-  const href = (s: NetWorthScope, home = includeHome) => `/finance/net-worth?s=${s}${home ? "&home=1" : ""}`;
   const today = householdToday();
-  const [nw, items] = await Promise.all([netWorth(viewer, scope, today, includeHome), listNetWorthItems(viewer)]);
+  const [nw, items] = await Promise.all([netWorth(viewer, scope, today), listNetWorthItems(viewer)]);
   const owners: Owner[] = ["joint", viewer];
   const scopeLabel = (s: NetWorthScope) => (s === "joint" ? "Joint" : s === "mine" ? OWNER_LABELS[viewer] : `Joint + ${OWNER_LABELS[viewer]}`);
   const first = nw.history[0];
@@ -102,31 +99,46 @@ export default async function NetWorthPage({ searchParams }: PageProps<"/finance
         </p>
         <nav className="flex gap-3 text-sm">
           {SCOPES.map((s) => (
-            <Link key={s} href={href(s)} className={s === scope ? "font-semibold underline" : "underline opacity-70"}>
+            <Link key={s} href={`/finance/net-worth?s=${s}`} className={s === scope ? "font-semibold underline" : "underline opacity-70"}>
               {scopeLabel(s)}
             </Link>
           ))}
         </nav>
       </div>
 
-      <p className="rounded-lg border px-4 py-2 text-sm">
-        {includeHome ? (
-          <>
-            The house and mortgage are counted.{" "}
-            <Link href={href(scope, false)} className="underline">
-              Leave them out
-            </Link>
-          </>
-        ) : (
-          <>
-            The house and mortgage are left out, since there is no current estimate of the house&apos;s value.
-            {nw.leftOut.length > 0 && <> Set aside: {nw.leftOut.map((l) => `${l.name} ${money(l.value)}`).join(", ")}.</>}{" "}
-            <Link href={href(scope, true)} className="underline">
-              Include them
-            </Link>
-          </>
-        )}
-      </p>
+      <details id="choose" className="rounded-lg border px-4 py-2 text-sm">
+        <summary className="cursor-pointer">
+          {nw.leftOut.length ? <>Left out: {nw.leftOut.map((l) => `${l.name} ${money(l.value)}`).join(", ")}. </> : "Everything is counted. "}
+          <span className="underline">Choose what counts</span>
+        </summary>
+        <p className="mt-2 opacity-70">
+          The house and mortgage are left out unless you tick them, since there is no current estimate of the house&apos;s value. Your
+          choices apply in every view (Joint, yours, both).
+        </p>
+        <form action={chooseFormAction} className="mt-2 space-y-2">
+          <input type="hidden" name="s" value={scope} />
+          <ul className="grid gap-1 sm:grid-cols-2">
+            {[...nw.lines, ...nw.leftOut]
+              .sort((x, y) => x.name.localeCompare(y.name))
+              .map((l) => (
+                <li key={l.key}>
+                  <input type="hidden" name="shown" value={l.key} />
+                  <label className="flex min-h-9 items-center gap-2">
+                    <input type="checkbox" name="counted" value={l.key} defaultChecked={!nw.leftOut.includes(l)} className="size-4" />
+                    <span>
+                      {l.name} <span className="opacity-60">{money(l.value)}</span>
+                      {scope === "both" && <> <Badge variant="outline">{OWNER_LABELS[l.owner]}</Badge></>}
+                      {l.home && <span className="text-xs opacity-60"> · house or mortgage</span>}
+                    </span>
+                  </label>
+                </li>
+              ))}
+          </ul>
+          <SubmitButton className={primary} pending="Saving…">
+            Save
+          </SubmitButton>
+        </form>
+      </details>
 
       {message && (
         <p role="status" className="rounded-lg border border-foreground/30 bg-muted px-4 py-2 text-sm">

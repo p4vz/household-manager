@@ -745,6 +745,7 @@ export {
   updateNetWorthItem,
   setNetWorthValue,
   deleteNetWorthItem,
+  saveNetWorthChoices,
   type NetWorthScope,
   type NetWorthItemInput,
 } from "./net-worth";
