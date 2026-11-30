@@ -14,6 +14,29 @@ export function fullscreenSupported(): boolean {
   return typeof el.requestFullscreen === "function" || typeof el.webkitRequestFullscreen === "function";
 }
 
+/**
+ * True when something other than the Fullscreen API keeps the page full
+ * screen: the installed Kitchen app (public/kiosk.webmanifest, display
+ * "fullscreen") or Fully Kiosk Browser. That survives reloads, so the full
+ * screen button isn't needed.
+ */
+export function appManagesFullscreen(): boolean {
+  if (typeof window === "undefined") return false;
+  if ("fully" in window) return true;
+  try {
+    return window.matchMedia("(display-mode: fullscreen)").matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Events that count as a user gesture for requestFullscreen. On a touch
+ * screen pointerdown does NOT (only a mouse's does): the browser grants it
+ * on the finger lifting (pointerup, touchend, click), or on a key press.
+ */
+export const FULLSCREEN_GESTURE_EVENTS = ["pointerup", "touchend", "click", "keydown"] as const;
+
 export function isFullscreen(): boolean {
   if (typeof document === "undefined") return false;
   const d = document as FsDocument;

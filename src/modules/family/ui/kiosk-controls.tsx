@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import {
+  appManagesFullscreen,
   enterFullscreen,
+  FULLSCREEN_GESTURE_EVENTS,
   exitFullscreen,
   fullscreenSupported,
   isFullscreen,
@@ -45,8 +47,12 @@ type ShownTurn = ChatTurn & { changes?: ChangesetCardData | null };
  *   moving returns along and leaving kitchen mode need the adult PIN. It
  *   lasts five minutes on the server, or until Lock.
  * - Full screen on/off. Browsers drop full screen on every reload (the
- *   watchdog's, or the nightly one) and only allow it again after a tap, so
- *   once it was switched on, the next tap anywhere turns it back on. Leaving
+ *   watchdog's, the nightly one, a new deploy) and only allow it again after
+ *   a tap, so once it was switched on, the next tap anywhere turns it back
+ *   on. It listens for the finger lifting, not touching down: on a touch
+ *   screen only that counts as a gesture. The button is hidden when the
+ *   installed Kitchen app or Fully Kiosk Browser already keeps the screen
+ *   full screen. Leaving
  *   full screen doesn't leave the kitchen screen: the browser stays locked
  *   to /kiosk.
  */
@@ -58,19 +64,26 @@ export function KioskControls({ adult }: { adult: AdultControls }) {
     // Read browser-only state after mount (not available during SSR).
     const sync = () => setFull(isFullscreen());
     queueMicrotask(() => {
-      setSupported(fullscreenSupported());
+      setSupported(fullscreenSupported() && !appManagesFullscreen());
       sync();
     });
-    const restore = () => {
-      if (wantsKitchenFullscreen() && !isFullscreen()) void enterFullscreen();
+    let asking = false;
+    const restore = (e: Event) => {
+      // The full screen button handles its own taps.
+      if (e.target instanceof Element && e.target.closest("[data-fullscreen-toggle]")) return;
+      if (asking || appManagesFullscreen() || !wantsKitchenFullscreen() || isFullscreen()) return;
+      asking = true;
+      void enterFullscreen().finally(() => {
+        asking = false;
+      });
     };
     document.addEventListener("fullscreenchange", sync);
     document.addEventListener("webkitfullscreenchange", sync);
-    window.addEventListener("pointerdown", restore, { capture: true });
+    for (const type of FULLSCREEN_GESTURE_EVENTS) window.addEventListener(type, restore, { capture: true });
     return () => {
       document.removeEventListener("fullscreenchange", sync);
       document.removeEventListener("webkitfullscreenchange", sync);
-      window.removeEventListener("pointerdown", restore, { capture: true });
+      for (const type of FULLSCREEN_GESTURE_EVENTS) window.removeEventListener(type, restore, { capture: true });
     };
   }, []);
 
@@ -80,11 +93,11 @@ export function KioskControls({ adult }: { adult: AdultControls }) {
       {supported ? (
         <button
           type="button"
+          data-fullscreen-toggle
           className={btn}
           aria-label={full ? "Leave full screen" : "Full screen"}
           title={full ? "Leave full screen" : "Full screen"}
           onClick={async (e) => {
-            // This tap must not also trigger the restore listener's re-entry.
             e.stopPropagation();
             if (isFullscreen()) {
               rememberKitchenFullscreen(false);
