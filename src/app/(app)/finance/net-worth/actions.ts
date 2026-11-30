@@ -11,6 +11,7 @@ import {
   OWNERS,
   addNetWorthItem,
   deleteNetWorthItem,
+  saveNetWorthChoices,
   setNetWorthValue,
   updateNetWorthItem,
   viewerFromLabel,
@@ -76,4 +77,22 @@ const remove = authedAction(z.object({ id: z.uuid() }), async ({ id }, user) => 
 });
 export async function deleteItemFormAction(form: FormData) {
   return done(() => remove(fields(form, ["id"])));
+}
+
+const lineKeys = z.array(z.string().regex(/^[ai]:[0-9a-f-]{36}$/)).max(500);
+const choose = authedAction(z.object({ shown: lineKeys, counted: lineKeys }), async ({ shown, counted }, user) => {
+  const out = await saveNetWorthChoices(viewerFromLabel(user.owner), shown, counted, householdToday());
+  return out ? `Saved. ${out} of these left out of net worth.` : "Saved. All of these count.";
+});
+export async function chooseFormAction(form: FormData) {
+  const scope = String(form.get("s") ?? "joint");
+  let message: string;
+  try {
+    message = await choose({ shown: form.getAll("shown").map(String), counted: form.getAll("counted").map(String) });
+  } catch (e) {
+    if (e instanceof UnauthorizedError) throw e;
+    message = `Couldn't save that: ${e instanceof Error ? e.message : "unknown error"}`;
+  }
+  revalidatePath(PAGE);
+  redirect(`${PAGE}?s=${["joint", "mine", "both"].includes(scope) ? scope : "joint"}&m=${encodeURIComponent(message)}`);
 }

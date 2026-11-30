@@ -138,7 +138,23 @@ describe("net worth", () => {
     await expect(finance.addNetWorthItem("user1", { owner: "user2", kind: "vehicle", name: "x", acquiredOn: null, closedOn: null, notes: null }, 1, "2026-11-01")).rejects.toThrow();
     await expect(finance.setNetWorthValue("user2", house, 1, "2026-11-02")).resolves.toBeUndefined();
 
-    const jointNw = await finance.netWorth("user1", "joint", "2026-11-25");
+    // The house and mortgage are left out by default (no current home value).
+    const withoutHome = await finance.netWorth("user1", "joint", "2026-11-25");
+    expect(withoutHome.total).toBe(5000);
+    expect(withoutHome.leftOut.map((l) => l.name).sort()).toEqual(["House", "Mortgage"]);
+    expect(withoutHome.history.find((h) => h.date === "2026-10-31")?.total).toBe(3000);
+
+    // Choosing in the menu (joint view): count the house, leave joint checking out.
+    const shown = [...withoutHome.lines, ...withoutHome.leftOut];
+    const keyOf = (name: string) => shown.find((l) => l.name === name)!.key;
+    const keys = shown.map((l) => l.key);
+    await finance.saveNetWorthChoices("user1", keys, keys.filter((k) => k !== keyOf("Joint checking") && k !== keyOf("Mortgage")), "2026-11-25");
+    expect((await finance.netWorth("user1", "joint", "2026-11-25")).total).toBe(1); // the house was last valued at $1 above
+    // Back to the defaults.
+    await finance.saveNetWorthChoices("user1", keys, keys.filter((k) => k !== keyOf("House") && k !== keyOf("Mortgage")), "2026-11-25");
+    expect((await finance.netWorth("user1", "joint", "2026-11-25")).total).toBe(5000);
+
+    const jointNw = await finance.netWorth("user1", "joint", "2026-11-25", true);
     expect(jointNw.total).toBe(5000 + 1 - 250000);
     expect(jointNw.missingBalances).toEqual(["CSV-only card"]);
     expect(jointNw.history.find((h) => h.date === "2026-10-31")?.total).toBe(3000 + 400000 - 250000);

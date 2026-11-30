@@ -16,7 +16,7 @@ import {
   type Owner,
 } from "@/modules/finance/api";
 import { NetWorthChart } from "@/modules/finance/ui/net-worth-chart";
-import { addItemFormAction, deleteItemFormAction, setValueFormAction, updateItemFormAction } from "./actions";
+import { addItemFormAction, chooseFormAction, deleteItemFormAction, setValueFormAction, updateItemFormAction } from "./actions";
 
 const input = "min-h-10 rounded-lg border bg-transparent px-2";
 const button = "min-h-9 rounded-lg border px-3 text-sm disabled:opacity-50";
@@ -105,6 +105,40 @@ export default async function NetWorthPage({ searchParams }: PageProps<"/finance
           ))}
         </nav>
       </div>
+
+      <details id="choose" className="rounded-lg border px-4 py-2 text-sm">
+        <summary className="cursor-pointer">
+          {nw.leftOut.length ? <>Left out: {nw.leftOut.map((l) => `${l.name} ${money(l.value)}`).join(", ")}. </> : "Everything is counted. "}
+          <span className="underline">Choose what counts</span>
+        </summary>
+        <p className="mt-2 opacity-70">
+          The house and mortgage are left out unless you tick them, since there is no current estimate of the house&apos;s value. Your
+          choices apply in every view (Joint, yours, both).
+        </p>
+        <form action={chooseFormAction} className="mt-2 space-y-2">
+          <input type="hidden" name="s" value={scope} />
+          <ul className="grid gap-1 sm:grid-cols-2">
+            {[...nw.lines, ...nw.leftOut]
+              .sort((x, y) => x.name.localeCompare(y.name))
+              .map((l) => (
+                <li key={l.key}>
+                  <input type="hidden" name="shown" value={l.key} />
+                  <label className="flex min-h-9 items-center gap-2">
+                    <input type="checkbox" name="counted" value={l.key} defaultChecked={!nw.leftOut.includes(l)} className="size-4" />
+                    <span>
+                      {l.name} <span className="opacity-60">{money(l.value)}</span>
+                      {scope === "both" && <> <Badge variant="outline">{OWNER_LABELS[l.owner]}</Badge></>}
+                      {l.home && <span className="text-xs opacity-60"> · house or mortgage</span>}
+                    </span>
+                  </label>
+                </li>
+              ))}
+          </ul>
+          <SubmitButton className={primary} pending="Saving…">
+            Save
+          </SubmitButton>
+        </form>
+      </details>
 
       {message && (
         <p role="status" className="rounded-lg border border-foreground/30 bg-muted px-4 py-2 text-sm">

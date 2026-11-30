@@ -93,11 +93,40 @@ describe("net worth", () => {
       values: [...values, { itemId: "g", asOf: "2026-11-01", value: 300000 }],
       today: "2026-11-25",
       months: 3,
+      includeHome: true,
     });
     expect(nw.total).toBe(4000 - 500 + 520000 - 300000);
     expect(nw.liabilities).toBe(-300500);
     expect(nw.lines.some((l) => l.name === "My savings")).toBe(false);
     expect(nw.history.at(-1)).toEqual({ date: "2026-11-25", total: nw.total });
+  });
+
+  it("leaves the house and mortgage out unless asked", () => {
+    const loan = { id: "l", owner: "joint" as const, kind: "loan" as const, name: "Home", aliases: "PennyMac", balance: -400000, balanceOn: "2026-11-25" };
+    const carLoan = { id: "v", owner: "joint" as const, kind: "loan" as const, name: "Car loan", balance: -10000, balanceOn: "2026-11-25" };
+    const house = { id: "h", owner: "joint" as const, kind: "home" as const, name: "House", acquiredOn: null, closedOn: null };
+    const input = {
+      owners: ["joint" as const],
+      accounts: [checking, loan, carLoan],
+      snapshots: [],
+      txns: [],
+      items: [house],
+      values: [{ itemId: "h", asOf: "2026-01-01", value: 500000 }],
+      today: "2026-11-25",
+      months: 3,
+    };
+    const out = computeNetWorth(input);
+    expect(out.total).toBe(4000 - 10000);
+    expect(out.liabilities).toBe(-10000);
+    expect(out.history.at(-1)?.total).toBe(out.total);
+    expect(out.leftOut.map((l) => l.key).sort()).toEqual(["a:l", "i:h"]);
+    const all = computeNetWorth({ ...input, includeHome: true });
+    expect(all.total).toBe(4000 - 10000 - 400000 + 500000);
+    expect(all.leftOut).toEqual([]);
+    // Menu choices win over the default either way.
+    const chosen = computeNetWorth({ ...input, choices: { "i:h": true, "a:l": true, "a:v": false } });
+    expect(chosen.total).toBe(4000 - 400000 + 500000);
+    expect(chosen.leftOut.map((l) => l.key)).toEqual(["a:v"]);
   });
 
   it("lists month ends then today", () => {

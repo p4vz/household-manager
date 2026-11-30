@@ -27,6 +27,8 @@ export type NwAccount = {
   balance: number;
   /** Household date of that balance. */
   balanceOn: string;
+  /** Other names for the account (bank, official name), used only to spot a mortgage. */
+  aliases?: string;
 };
 export type NwSnapshot = { accountId: string; date: string; balance: number };
 export type NwTxn = { accountId: string; date: string; amount: number };
@@ -57,6 +59,18 @@ export function itemGroup(kind: NetWorthItemKind): NetWorthGroup {
   if (kind === "mortgage" || kind === "loan") return "loans";
   return "other";
 }
+
+/**
+ * The house and its mortgage are left out of net worth by default: there is
+ * no current estimate of the house's value (not since the addition was
+ * built), so counting only the mortgage would understate net worth
+ * (Pavel, 2026-11-30). Hand-entered home and mortgage items, and synced loan
+ * accounts whose name says mortgage (or the lender), are set aside together.
+ */
+const MORTGAGE_NAME = /mortgage|pennymac|home\s*loan|heloc/i;
+export const isHomeAccount = (a: { kind: AccountKind; name: string; aliases?: string }) =>
+  (accountGroup(a.kind) === "loans" || accountGroup(a.kind) === "other") && MORTGAGE_NAME.test(`${a.name} ${a.aliases ?? ""}`);
+export const isHomeItem = (kind: NetWorthItemKind) => kind === "home" || kind === "mortgage";
 
 /** Signed contribution of a hand-entered item: liabilities count against. */
 export const itemSign = (kind: NetWorthItemKind) => (LIABILITY_KINDS.includes(kind) ? -1 : 1);
@@ -98,7 +112,17 @@ export function historyDates(today: string, months: number): string[] {
   return out;
 }
 
-export type NetWorthLine = { key: string; name: string; group: NetWorthGroup; owner: Owner; value: number; source: "account" | "manual"; asOf: string | null };
+export type NetWorthLine = {
+  key: string;
+  name: string;
+  group: NetWorthGroup;
+  owner: Owner;
+  value: number;
+  source: "account" | "manual";
+  asOf: string | null;
+  /** The house or mortgage: left out unless chosen. */
+  home: boolean;
+};
 
 export type NetWorth = {
   total: number;
@@ -107,7 +131,21 @@ export type NetWorth = {
   lines: NetWorthLine[];
   groups: { group: NetWorthGroup; total: number }[];
   history: { date: string; total: number }[];
+  /** Lines left out: the house and mortgage by default, plus any chosen in the menu. */
+  leftOut: NetWorthLine[];
 };
+
+function lineFor(accounts: NwAccount[], items: NwItem[], today: string, values: NwValue[]): NetWorthLine[] {
+  return [
+    ...accounts.map((a) => ({ key: `a:${a.id}`, name: a.name, group: accountGroup(a.kind), owner: a.owner, value: a.balance, source: "account" as const, asOf: a.balanceOn, home: isHomeAccount(a) })),
+    ...items.flatMap((i) => {
+      const v = itemValueAt(i, today, values);
+      if (v == null) return [];
+      const latest = values.filter((x) => x.itemId === i.id).sort((a, b) => b.asOf.localeCompare(a.asOf))[0];
+      return [{ key: `i:${i.id}`, name: i.name, group: itemGroup(i.kind), owner: i.owner, value: itemSign(i.kind) * v, source: "manual" as const, asOf: latest?.asOf ?? null, home: isHomeItem(i.kind) }];
+    }),
+  ];
+}
 
 export function computeNetWorth(input: {
   owners: Owner[];
@@ -118,19 +156,28 @@ export function computeNetWorth(input: {
   values: NwValue[];
   today: string;
   months?: number;
+  /**
+   * Per-line choices from the "Choose what counts" menu, by line key
+   * ("a:<account id>" or "i:<item id>"): true counts it, false leaves it out.
+   * A line with no choice follows the default (all but the house and mortgage).
+   */
+  choices?: Record<string, boolean>;
+  /** Count the house and mortgage unless a choice says otherwise. */
+  includeHome?: boolean;
 }): NetWorth {
-  const accounts = input.accounts.filter((a) => input.owners.includes(a.owner));
-  const items = input.items.filter((i) => input.owners.includes(i.owner));
-
-  const lines: NetWorthLine[] = [
-    ...accounts.map((a) => ({ key: `a:${a.id}`, name: a.name, group: accountGroup(a.kind), owner: a.owner, value: a.balance, source: "account" as const, asOf: a.balanceOn })),
-    ...items.flatMap((i) => {
-      const v = itemValueAt(i, input.today, input.values);
-      if (v == null) return [];
-      const latest = input.values.filter((x) => x.itemId === i.id).sort((a, b) => b.asOf.localeCompare(a.asOf))[0];
-      return [{ key: `i:${i.id}`, name: i.name, group: itemGroup(i.kind), owner: i.owner, value: itemSign(i.kind) * v, source: "manual" as const, asOf: latest?.asOf ?? null }];
-    }),
-  ];
+  const choices = input.choices ?? {};
+  const counts = (key: string, isHome: boolean) => choices[key] ?? (input.includeHome || !isHome);
+  const allAccounts = input.accounts.filter((a) => input.owners.includes(a.owner));
+  const allItems = input.items.filter((i) => input.owners.includes(i.owner));
+  const accounts = allAccounts.filter((a) => counts(`a:${a.id}`, isHomeAccount(a)));
+  const items = allItems.filter((i) => counts(`i:${i.id}`, isHomeItem(i.kind)));
+  const leftOut = lineFor(
+    allAccounts.filter((a) => !accounts.includes(a)),
+    allItems.filter((i) => !items.includes(i)),
+    input.today,
+    input.values,
+  );
+  const lines = lineFor(accounts, items, input.today, input.values);
   const assets = lines.filter((l) => l.value > 0).reduce((s, l) => s + l.value, 0);
   const liabilities = lines.filter((l) => l.value < 0).reduce((s, l) => s + l.value, 0);
   const groupTotals = new Map<NetWorthGroup, number>();
@@ -169,5 +216,6 @@ export function computeNetWorth(input: {
     lines: lines.sort((a, b) => Math.abs(b.value) - Math.abs(a.value)),
     groups: [...groupTotals.entries()].map(([group, total]) => ({ group, total: r2(total) })).sort((a, b) => b.total - a.total),
     history,
+    leftOut: leftOut.sort((a, b) => Math.abs(b.value) - Math.abs(a.value)),
   };
 }

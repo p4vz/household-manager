@@ -1,6 +1,7 @@
 import "server-only";
 import { and, eq, gt, inArray, isNull } from "drizzle-orm";
 import { db } from "@/core/db/client";
+import { getSetting, setSetting } from "@/core/settings/store";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { canSeeOwner, type Viewer } from "./access";
 import { computeNetWorth, historyDates, type NetWorth } from "./net-worth-compute";
@@ -28,7 +29,38 @@ export function scopeOwners(viewer: Viewer, scope: NetWorthScope): Owner[] {
 
 const MONTHS = 24;
 
-export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: string): Promise<NetWorth & { missingBalances: string[] }> {
+/**
+ * Which accounts and items count, chosen on the Net worth page ("a:<id>" or
+ * "i:<id>" to true/false). Household-wide; each person only sees and changes
+ * lines they can see. No choice means the default (house and mortgage out).
+ */
+const CHOICES_KEY = "finance.netWorthChoices";
+
+export async function netWorthChoices(): Promise<Record<string, boolean>> {
+  const raw = await getSetting(CHOICES_KEY);
+  if (!raw || typeof raw !== "object") return {};
+  return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "boolean")) as Record<string, boolean>;
+}
+
+/**
+ * Saves the menu: `shown` are the keys the form listed and `counted` the ones
+ * ticked. Only lines the viewer can see are changed. Returns how many shown
+ * lines are left out.
+ */
+export async function saveNetWorthChoices(viewer: Viewer, shown: string[], counted: string[], today: string) {
+  const visible = await netWorth(viewer, "both", today);
+  const all = [...visible.lines, ...visible.leftOut].filter((l) => shown.includes(l.key));
+  const choices = await netWorthChoices();
+  for (const l of all) {
+    const want = counted.includes(l.key);
+    if (want === !l.home) delete choices[l.key];
+    else choices[l.key] = want;
+  }
+  await setSetting(CHOICES_KEY, choices);
+  return all.filter((l) => !counted.includes(l.key)).length;
+}
+
+export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: string, includeHome = false): Promise<NetWorth & { missingBalances: string[] }> {
   const owners = scopeOwners(viewer, scope);
   const accountRows = await db()
     .select({
@@ -51,6 +83,7 @@ export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: stri
     owner: a.owner,
     kind: a.kind,
     name: name(a),
+    aliases: [a.officialName, a.bankName].filter(Boolean).join(" "),
     balance: a.balance!,
     balanceOn: a.balanceDate ? zonedParts(a.balanceDate, householdTimeZone()).date : today,
   }));
@@ -69,7 +102,7 @@ export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: stri
   const values = items.length
     ? await db().select().from(financeNetWorthValues).where(inArray(financeNetWorthValues.itemId, items.map((i) => i.id)))
     : [];
-  const result = computeNetWorth({ owners, accounts, snapshots, txns, items, values, today, months: MONTHS });
+  const result = computeNetWorth({ owners, accounts, snapshots, txns, items, values, today, months: MONTHS, includeHome, choices: await netWorthChoices() });
   return { ...result, missingBalances: accountRows.filter((a) => a.balance == null).map(name) };
 }
 
