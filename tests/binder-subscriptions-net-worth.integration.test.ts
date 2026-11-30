@@ -138,7 +138,13 @@ describe("net worth", () => {
     await expect(finance.addNetWorthItem("user1", { owner: "user2", kind: "vehicle", name: "x", acquiredOn: null, closedOn: null, notes: null }, 1, "2026-11-01")).rejects.toThrow();
     await expect(finance.setNetWorthValue("user2", house, 1, "2026-11-02")).resolves.toBeUndefined();
 
-    const jointNw = await finance.netWorth("user1", "joint", "2026-11-25");
+    // The house and mortgage are left out by default (no current home value).
+    const withoutHome = await finance.netWorth("user1", "joint", "2026-11-25");
+    expect(withoutHome.total).toBe(5000);
+    expect(withoutHome.leftOut.map((l) => l.name).sort()).toEqual(["House", "Mortgage"]);
+    expect(withoutHome.history.find((h) => h.date === "2026-10-31")?.total).toBe(3000);
+
+    const jointNw = await finance.netWorth("user1", "joint", "2026-11-25", true);
     expect(jointNw.total).toBe(5000 + 1 - 250000);
     expect(jointNw.missingBalances).toEqual(["CSV-only card"]);
     expect(jointNw.history.find((h) => h.date === "2026-10-31")?.total).toBe(3000 + 400000 - 250000);
