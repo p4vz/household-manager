@@ -383,22 +383,27 @@ export async function addSlideshowUpload(bytes: Buffer, opts: { replaceId?: stri
   const mimeType = sniffImageType(bytes);
   if (!mimeType) throw new SlideshowError("That file isn't a JPEG, PNG or WebP photo.");
   const pick = await currentPick();
-  let createdAt: Date | undefined;
+  const values = { batch: UPLOAD_BATCH, sourceId: `upload:${randomUUID()}`, mimeType, ...sealBytes(bytes), bytes: bytes.length };
   if (opts.replaceId) {
     const [old] = await db()
-      .select({ createdAt: familySlideshowPhotos.createdAt, batch: familySlideshowPhotos.batch })
+      .select({ batch: familySlideshowPhotos.batch })
       .from(familySlideshowPhotos)
       .where(eq(familySlideshowPhotos.id, opts.replaceId));
     if (!old || (pick && old.batch === pick.batch)) throw new SlideshowError("That photo is no longer in the slideshow.");
-    createdAt = old.createdAt;
-  } else if ((await livePhotoCount(pick?.batch)) >= MAX_SLIDESHOW_PHOTOS) {
+    // Rewritten in place under a new id, so it keeps its exact created_at and
+    // its place in the order (a copy could tie with a neighbour and swap).
+    const [row] = await db()
+      .update(familySlideshowPhotos)
+      .set({ id: randomUUID(), ...values })
+      .where(eq(familySlideshowPhotos.id, opts.replaceId))
+      .returning({ id: familySlideshowPhotos.id });
+    if (!row) throw new SlideshowError("That photo is no longer in the slideshow.");
+    return row.id;
+  }
+  if ((await livePhotoCount(pick?.batch)) >= MAX_SLIDESHOW_PHOTOS) {
     throw new SlideshowError(`The slideshow is full (${MAX_SLIDESHOW_PHOTOS} photos). Remove some first.`);
   }
-  const [row] = await db()
-    .insert(familySlideshowPhotos)
-    .values({ batch: UPLOAD_BATCH, sourceId: `upload:${randomUUID()}`, mimeType, ...sealBytes(bytes), bytes: bytes.length, ...(createdAt ? { createdAt } : {}) })
-    .returning({ id: familySlideshowPhotos.id });
-  if (opts.replaceId) await db().delete(familySlideshowPhotos).where(eq(familySlideshowPhotos.id, opts.replaceId));
+  const [row] = await db().insert(familySlideshowPhotos).values(values).returning({ id: familySlideshowPhotos.id });
   return row.id;
 }
 
