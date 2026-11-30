@@ -13,12 +13,11 @@ import { BACKUP_EXTENSION } from "./format";
  * of backups), never anything else in that Drive.
  *
  * Hosts: accounts.google.com (browser redirect), oauth2.googleapis.com
- * (token, revoke) and www.googleapis.com (Drive API), all on the allowlist.
+ * (token) and www.googleapis.com (Drive API), all on the allowlist.
  */
 const SCOPE = "https://www.googleapis.com/auth/drive.file";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const FILES = "https://www.googleapis.com/drive/v3/files";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 const FOLDER_NAME = "Household manager backups";
@@ -114,17 +113,12 @@ export async function driveStatus(): Promise<{ connected: boolean; member: Owner
   return { connected: Boolean(c), member: c?.member ?? null, connectedAt: c?.connectedAt ?? null };
 }
 
-/** Forgets the Drive grant and revokes it at Google. Backups already in Drive stay there. */
+/**
+ * Forgets the Drive sign-in. Backups already in Drive stay there. Not revoked
+ * at Google: that would also end calendar sync (see core/google/oauth.ts).
+ */
 export async function disconnectDrive(): Promise<void> {
-  const c = await connection();
   await deleteSetting(CONNECTION_KEY);
-  if (c) {
-    await outboundFetch(REVOKE_URL, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token: open(c.refreshTokenSealed) }),
-    }).catch(() => undefined);
-  }
 }
 
 export type DriveFile = { id: string; name: string; createdTime: string; size?: string };

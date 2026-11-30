@@ -180,7 +180,8 @@ describe("scanning for return emails", () => {
     expect(await api.listReturnSuggestions("user1")).toEqual([]);
 
     await api.disconnectMailbox("user1", box.id);
-    expect(revoked).toBe(1);
+    // Never revoked at Google: that would end calendar sync on the same client.
+    expect(revoked).toBe(0);
     expect(await db.select().from(familyReturnSuggestions)).toHaveLength(0);
     expect(await db.select().from(familyMailboxes)).toHaveLength(0);
   });

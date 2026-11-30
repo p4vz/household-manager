@@ -21,14 +21,13 @@ import { familyMailboxes, familyMailConnectStates, familyPurchaseReturns, family
  * list (kiosk, the other member) only when that member adds it.
  *
  * Hosts: accounts.google.com (browser redirect), oauth2.googleapis.com
- * (token and revoke) and gmail.googleapis.com, all on the allowlist.
+ * (token) and gmail.googleapis.com, all on the allowlist.
  */
 export type Member = "user1" | "user2";
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
-const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 const STATE_TTL_MS = 10 * 60_000;
 /** Most emails read per mailbox per scan; the rest wait for the next scan. */
@@ -164,17 +163,13 @@ export async function setMailboxSpam(member: Member, id: string, includeSpam: bo
   await db().update(familyMailboxes).set({ includeSpam }).where(eq(familyMailboxes.id, id));
 }
 
-/** Revoke Google's grant (best effort) and forget the mailbox and everything found in it. */
+/**
+ * Forget the mailbox, its saved sign-in and everything found in it. The
+ * grant is not revoked at Google: that would also end calendar sync and the
+ * other Google connections on the same client (see core/google/oauth.ts).
+ */
 export async function disconnectMailbox(member: Member, id: string) {
-  const row = await ownMailbox(member, id);
-  const refresh = safeOpen(row.refreshTokenSealed);
-  if (refresh) {
-    await outboundFetch(REVOKE_URL, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token: refresh }),
-    }).catch(() => undefined);
-  }
+  await ownMailbox(member, id);
   await db().delete(familyMailboxes).where(eq(familyMailboxes.id, id));
 }
 

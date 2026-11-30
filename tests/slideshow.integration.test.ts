@@ -83,9 +83,9 @@ describe("kitchen sleep slideshow", () => {
     // Screen-size copies, with the token sent only to Google's photo host and the picker.
     const downloads = calls.filter((c) => c.url.startsWith("https://lh3.googleusercontent.com/"));
     expect(downloads.every((c) => c.url.endsWith("=w1920-h1200") && c.auth === "Bearer tok-1")).toBe(true);
-    // Google is let go at the end: session deleted, token revoked, nothing kept.
+    // Google is let go at the end: session deleted, token forgotten (never revoked: that would end calendar sync too).
     expect(calls.some((c) => c.method === "DELETE" && c.url.endsWith("/sessions/s1"))).toBe(true);
-    expect(calls.some((c) => c.url.endsWith("/revoke"))).toBe(true);
+    expect(calls.some((c) => c.url.endsWith("/revoke"))).toBe(false);
     expect((await api.slideshowStatus()).pick).toBeNull();
   });
 

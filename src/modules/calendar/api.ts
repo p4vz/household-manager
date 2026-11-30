@@ -24,6 +24,13 @@ import { photoCounts, photoKey } from "./photos";
 
 export type { AgendaDay, AgendaItem, EditableEvent } from "./agenda";
 export type { GoogleSyncState } from "./google";
+export {
+  CalendarConnectError,
+  calendarConnectionStatus,
+  disconnectCalendar,
+  finishCalendarConnect,
+  startCalendarConnect,
+} from "./google-connect";
 export type { EventInput } from "./google-config";
 export { KIOSK_DAYS_AHEAD, monthGridStart } from "./google-config";
 export { calendarChangesSince, type CalendarChange } from "./activity";
@@ -34,7 +41,7 @@ export { addEventPhoto, eventPhotos, eventPhotosConfigured, removeEventPhoto, MA
  * updates the local mirror. Failures throw CalendarWriteError with a message
  * that is safe to show on screen.
  */
-export { syncGoogleCalendars, createGoogleEvent, updateGoogleEvent, deleteGoogleEvent, familyEventForEdit, CalendarWriteError };
+export { syncGoogleCalendars, googleSyncState, googleCalendarConfigured, createGoogleEvent, updateGoogleEvent, deleteGoogleEvent, familyEventForEdit, CalendarWriteError };
 
 /**
  * Calendar module public API. Other modules call these functions directly
@@ -131,7 +138,7 @@ export async function kioskCalendar(days: number, now = new Date(), opts: { from
   const earlierCount = Math.round((Date.parse(today) - Date.parse(first)) / 86_400_000);
   const last = addDays(today, days);
   const sources = calendarSources();
-  const [google, household, sync] = await Promise.all([
+  const [google, household, sync, configured] = await Promise.all([
     storedGoogleEvents(zonedMidnight(first, tz), zonedMidnight(last, tz), first, last),
     db()
       .select({
@@ -149,6 +156,7 @@ export async function kioskCalendar(days: number, now = new Date(), opts: { from
         ),
       ),
     googleSyncState(),
+    googleCalendarConfigured(),
   ]);
   const counts = await photoCounts(
     FAMILY_KEY,
@@ -160,8 +168,8 @@ export async function kioskCalendar(days: number, now = new Date(), opts: { from
     days: buildAgenda({ today, days, tz, google: googleRows, household: shown, sources }),
     earlier: earlierCount > 0 ? buildAgenda({ today, start: first, days: earlierCount, tz, google: googleRows, household: shown, sources }) : [],
     legend: sources.map((s) => ({ label: s.label, color: s.color })),
-    configured: googleCalendarConfigured(),
-    writableLabel: googleCalendarConfigured() ? (sources.find((s) => s.writable)?.label ?? null) : null,
+    configured,
+    writableLabel: configured ? (sources.find((s) => s.writable)?.label ?? null) : null,
     sync,
   };
 }
