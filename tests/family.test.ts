@@ -3,7 +3,7 @@ import { buildAgenda, dayHeading, timeRangeLabel } from "@/modules/calendar/agen
 import { KIOSK_DAYS_AHEAD, mirrorWindow, monthGridStart, parseCalendarSources, toStoredEvent } from "@/modules/calendar/google-config";
 import { containsCardNumber } from "@/modules/family/guard";
 import { computeKidStats } from "@/modules/family/stats";
-import { dayBucket, deadlineUrgency, isNightTime, weekBucket } from "@/modules/family/time";
+import { dayBucket, deadlineUrgency, isNightTime, isSlideshowQuietTime, weekBucket } from "@/modules/family/time";
 import { choreSlip, shoppingSlip } from "@/modules/family/ui/slips";
 import { formatPairingCode, isTokenShaped, newDeviceToken, newPairingCode, normalizePairingCode } from "@/core/kiosk/pairing";
 import { LINE_WIDTH, asciiSafe, layout, toEscPos, toPlainText, wrap } from "@/lib/thermal/receipt";
@@ -27,6 +27,13 @@ describe("chore periods (4 AM America/New_York)", () => {
     expect(dayBucket(new Date("2026-03-08T08:30:00Z"), NY)).toBe("2026-03-08"); // 4:30 AM EDT
     expect(zonedMidnight("2026-03-08", NY).toISOString()).toBe("2026-03-08T05:00:00.000Z");
     expect(zonedMidnight("2026-03-09", NY).toISOString()).toBe("2026-03-09T04:00:00.000Z");
+  });
+
+  it("the sleeping screen's slideshow runs until 10 PM, then just the time until 6:30 AM", () => {
+    expect(isSlideshowQuietTime(new Date("2026-11-24T02:30:00Z"), NY)).toBe(false); // 9:30 PM
+    expect(isSlideshowQuietTime(new Date("2026-11-24T03:00:00Z"), NY)).toBe(true); // 10 PM
+    expect(isSlideshowQuietTime(new Date("2026-11-24T11:29:00Z"), NY)).toBe(true); // 6:29 AM
+    expect(isSlideshowQuietTime(new Date("2026-11-24T11:30:00Z"), NY)).toBe(false); // 6:30 AM
   });
 
   it("night mode runs 9 PM to 6:30 AM", () => {

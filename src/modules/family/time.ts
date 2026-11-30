@@ -48,6 +48,15 @@ export function isNightTime(at: Date, tz: string, start = { h: 21, m: 0 }, end =
   return s > e ? mins >= s || mins < e : mins >= s && mins < e;
 }
 
+/**
+ * Quiet hours for the sleeping kitchen screen in Timeout mode: 10:00 PM to
+ * 6:30 AM household time it shows a black screen with only the time instead
+ * of the photo slideshow (Pavel, 2026-11-29: slideshow until 10).
+ */
+export function isSlideshowQuietTime(at: Date, tz: string): boolean {
+  return isNightTime(at, tz, { h: 22, m: 0 }, { h: 6, m: 30 });
+}
+
 /** Days from `today` to `deadline` (negative when past). */
 export function daysUntil(today: string, deadline: string): number {
   return Math.round((Date.parse(`${deadline}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
