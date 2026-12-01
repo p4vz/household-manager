@@ -121,7 +121,7 @@ export async function monthlySpendByCategory(viewer: Viewer, from: string, to: s
         eq(t.isTransfer, false),
         gte(t.postedDate, from),
         lte(t.postedDate, to),
-        sql`coalesce(${t.category}, '') not ilike 'income%'`,
+        sql`coalesce(${t.category}, '') not ilike '%income%'`,
       ),
     )
     .groupBy(month, sql`coalesce(${t.category}, 'Uncategorized')`)

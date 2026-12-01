@@ -82,6 +82,8 @@ async function loadIndex(today: string): Promise<Index> {
   return buildIndex({ history, charges, rules, subscriptions, expected, today });
 }
 
+const TRANSFER_CATEGORY = /^(transfers?|credit card payment)\b/i;
+
 function shiftDays(iso: string, days: number): string {
   return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
@@ -92,7 +94,14 @@ async function applyDecision(id: string, d: { category: string; subcategory: str
     : and(eq(t.id, id), isNull(t.category));
   const res = await db()
     .update(t)
-    .set({ category: d.category, subcategory: d.subcategory, categorySource: source, categoryReason: d.reason.slice(0, 300) })
+    .set({
+      category: d.category,
+      subcategory: d.subcategory,
+      categorySource: source,
+      categoryReason: d.reason.slice(0, 300),
+      // A transfer or card payment category moves money between household accounts: never spending.
+      ...(TRANSFER_CATEGORY.test(d.category) ? { isTransfer: true } : {}),
+    })
     .where(where)
     .returning({ id: t.id });
   return res.length;

@@ -51,7 +51,8 @@ export function looksLikeTransfer(description: string, category?: string | null,
 const CARD_PAYMENT_RECEIVED = /\b(payment|pymt|pmt|thank you|autopay)\b/i;
 
 export function isCardPaymentReceived(kind: string | null | undefined, amount: number, description: string): boolean {
-  return (kind === "credit" || kind === "business_credit") && amount > 0 && CARD_PAYMENT_RECEIVED.test(description);
+  // Cards, and loans: a mortgage payment is spending on the bank side only.
+  return (kind === "credit" || kind === "business_credit" || kind === "loan") && amount > 0 && CARD_PAYMENT_RECEIVED.test(description);
 }
 
 export { guessAccountKind } from "./account-kind";
