@@ -9,7 +9,7 @@ vi.mock("@/core/ai/run", () => ({ runStructured: vi.fn(), runWebResearch: vi.fn(
 
 const { applyAccountSet } = await import("@/modules/finance/ingest/sync");
 const { cleanUpDuplicates, findDoubleCharges, isMirror, pairCopies } = await import("@/modules/finance/ingest/duplicates");
-const { looksLikeTransfer } = await import("@/modules/finance/ingest/merchant");
+const { isCardPaymentReceived, looksLikeTransfer } = await import("@/modules/finance/ingest/merchant");
 const finance = await import("@/modules/finance/api");
 const { undoReviewAction } = await import("@/modules/finance/review/log");
 
@@ -102,6 +102,12 @@ describe("matching rules", () => {
     expect(looksLikeTransfer("AMERICAN EXPRESS ACH", null, "American Express Credit Card")).toBe(true);
     expect(looksLikeTransfer("SYNCHRONY", null, "Synchrony Credit Card")).toBe(true);
     expect(looksLikeTransfer("ECON FOR KIDS", null, "Econ for Kids")).toBe(false);
+    // The card side of the same payment.
+    expect(isCardPaymentReceived("credit", 400, "AUTOMATIC PAYMENT - THANK YOU")).toBe(true);
+    expect(isCardPaymentReceived("business_credit", 50, "INTERNET PAYMENT")).toBe(true);
+    expect(isCardPaymentReceived("credit", 42.39, "BEST BUY")).toBe(false); // a refund
+    expect(isCardPaymentReceived("checking", 400, "MOBILE PAYMENT")).toBe(false);
+    expect(isCardPaymentReceived("credit", -400, "PAYMENT")).toBe(false);
   });
 });
 

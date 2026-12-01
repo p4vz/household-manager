@@ -239,6 +239,13 @@
       "when": 1796053991881,
       "tag": "0033_duplicate_charges",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796088287664,
+      "tag": "0034_card_payments_received",
+      "breakpoints": true
     }
   ]
 }

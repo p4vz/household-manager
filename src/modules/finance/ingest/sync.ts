@@ -10,7 +10,7 @@ import type { Viewer } from "../access";
 import { getAccessUrl, newAccountOwner } from "./credentials";
 import { guessAccountKind, kindsCompatible } from "./account-kind";
 import { refreshGuessedKinds } from "./kinds";
-import { looksLikeTransfer, normalizeMerchant } from "./merchant";
+import { isCardPaymentReceived, looksLikeTransfer, normalizeMerchant } from "./merchant";
 import { extractLast4, stripAccountNumbers } from "./redact";
 import { nameSimilarity } from "../review/reconcile";
 import { MIN_MANUAL_SYNC_INTERVAL_MS, MIN_SYNC_INTERVAL_MS, STALE_RUN_MS } from "./schedule";
@@ -207,7 +207,9 @@ export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer |
         merchant: normalizeMerchant(description),
         memo: t.memo?.trim() ? stripAccountNumbers(t.memo.trim(), "") || null : null,
         pending: Boolean(t.pending),
-        isTransfer: looksLikeTransfer(`${t.description} ${t.payee ?? ""}`, null, normalizeMerchant(description)),
+        isTransfer:
+          looksLikeTransfer(`${t.description} ${t.payee ?? ""}`, null, normalizeMerchant(description)) ||
+          isCardPaymentReceived(account.kind, t.amount, `${t.description} ${t.payee ?? ""}`),
       };
     });
 

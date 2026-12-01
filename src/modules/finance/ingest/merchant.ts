@@ -42,4 +42,16 @@ export function looksLikeTransfer(description: string, category?: string | null,
   return TRANSFER_HINTS.test(description);
 }
 
+/**
+ * Money arriving on a credit card that is a payment ("AUTOMATIC PAYMENT -
+ * THANK YOU", "INTERNET PAYMENT", "MOBILE PYMT"): the other half of a card
+ * payment from a bank account. Not income, and not a refund that lowers
+ * spending. Refunds carry the store's name, not these words.
+ */
+const CARD_PAYMENT_RECEIVED = /\b(payment|pymt|pmt|thank you|autopay)\b/i;
+
+export function isCardPaymentReceived(kind: string | null | undefined, amount: number, description: string): boolean {
+  return (kind === "credit" || kind === "business_credit") && amount > 0 && CARD_PAYMENT_RECEIVED.test(description);
+}
+
 export { guessAccountKind } from "./account-kind";
