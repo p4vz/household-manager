@@ -5,8 +5,12 @@ import { financeAccounts, financeTransactions as t } from "../schema";
 import { visibleTo, type Viewer } from "../access";
 import type { CategoryFact, MerchantFact, OwnerKey } from "./compute";
 
-/** Income = an "Income…" category, or an uncategorized deposit. */
-export const isIncome = sql`(${t.category} ilike 'income%' or (${t.category} is null and ${t.amount} > 0))`;
+/**
+ * Income = a category with "income" in it ("Income", "Personal Income",
+ * "Business Income"), a paycheck, or an uncategorized deposit.
+ */
+// coalesce: `not isIncome` must be true, never null, for uncategorized rows.
+export const isIncome = sql`coalesce(${t.category} ilike '%income%' or ${t.subcategory} ilike 'paycheck%' or (${t.category} is null and ${t.amount} > 0), false)`;
 const month = sql<string>`to_char(${t.postedDate}, 'YYYY-MM')`;
 const spend = sql<number>`coalesce(sum(case when ${isIncome} then 0 else -${t.amount} end), 0)::float8`;
 const income = sql<number>`coalesce(sum(case when ${isIncome} then ${t.amount} else 0 end), 0)::float8`;

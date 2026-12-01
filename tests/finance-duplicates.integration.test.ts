@@ -106,6 +106,7 @@ describe("matching rules", () => {
     expect(isCardPaymentReceived("credit", 400, "AUTOMATIC PAYMENT - THANK YOU")).toBe(true);
     expect(isCardPaymentReceived("business_credit", 50, "INTERNET PAYMENT")).toBe(true);
     expect(isCardPaymentReceived("credit", 42.39, "BEST BUY")).toBe(false); // a refund
+    expect(isCardPaymentReceived("loan", 2532.03, "PAYMENT")).toBe(true); // mortgage side
     expect(isCardPaymentReceived("checking", 400, "MOBILE PAYMENT")).toBe(false);
     expect(isCardPaymentReceived("credit", -400, "PAYMENT")).toBe(false);
   });
@@ -205,5 +206,33 @@ describe("possible double charges", () => {
     await cleanUpDuplicates({ now: NOW });
     const [row] = await db.select().from(financeDoubleCharges);
     expect(row.status).toBe("fine");
+  });
+});
+
+describe("income and transfers in the cash flow", () => {
+  it("counts a 'Personal Income' paycheck as income and a card-payment category as a transfer", async () => {
+    const { loadCategoryFacts } = await import("@/modules/finance/analytics/load");
+    const [acct] = await db
+      .insert(financeAccounts)
+      .values({ bankName: "Checking", kind: "checking", owner: "joint" })
+      .returning();
+    const row = (externalId: string, amount: number, category: string, subcategory: string | null, isTransfer = false) => ({
+      accountId: acct.id,
+      source: "simplefin" as const,
+      externalId,
+      postedDate: "2026-11-20",
+      amount,
+      description: externalId,
+      merchant: externalId,
+      category,
+      subcategory,
+      isTransfer,
+    });
+    await db.insert(financeTransactions).values([row("TriNet", 5289.4, "Personal Income", "Paycheck"), row("Groceries", -100, "Groceries", null)]);
+    const facts = await loadCategoryFacts("user1", "2026-11-01");
+    const income = facts.reduce((s, f) => s + f.income, 0);
+    const spend = facts.reduce((s, f) => s + f.spend, 0);
+    expect(income).toBeCloseTo(5289.4);
+    expect(spend).toBeCloseTo(100);
   });
 });
