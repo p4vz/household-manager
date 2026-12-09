@@ -32,6 +32,11 @@ export default function PrivacyPage() {
           Data Policy, including the Limited Use requirements.
         </li>
         <li>
+          The Lyrics tab records about 10 seconds from the microphone only when someone taps Listen. The clip is sent to a song
+          recognition service (AudD) to name the song and is never stored; only the song&apos;s title and artist are used to look up
+          its words (LRCLIB).
+        </li>
+        <li>
           When the household asks the app&apos;s AI assistant for help, it sends only the details needed for that request,
           with account numbers and other identifiers removed.
         </li>

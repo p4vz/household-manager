@@ -26,6 +26,8 @@ export const CHILD_SAFE_ABILITIES = [
   "calendar.edit",
   "calendar.photo.add",
   "returns.add",
+  // Lyrics tab: record a short clip to name the song playing and show its words (rate limited).
+  "lyrics.listen",
   // Trying the adult PIN (rate limited, locks out) and locking adult mode again.
   "adult.unlock",
   "adult.lock",

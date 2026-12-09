@@ -10,6 +10,7 @@ import { AppNav } from "@/components/app-nav";
 const NAV = [
   { href: "/", label: "Home" },
   ...MODULE_DEFINITIONS.map((m) => ({ href: m.href, label: m.title })),
+  { href: "/lyrics", label: "Lyrics" },
   { href: "/assistant", label: "Ask Claude" },
   { href: "/settings", label: "Settings" },
 ];

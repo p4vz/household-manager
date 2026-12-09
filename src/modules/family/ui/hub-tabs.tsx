@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 
 /** Right side of the kiosk: Chores / Shopping / Returns / Upkeep as big tabs, each with a count of open items.
  * When the panel is too narrow for all four, the tab row scrolls sideways. */
-export function HubTabs({ tabs }: { tabs: { key: string; label: string; badge?: number; alert?: boolean; content: ReactNode }[] }) {
+export function HubTabs({ tabs }: { tabs: { key: string; label: string; badge?: number; alert?: boolean; /** Stay mounted (hidden) when another tab is open, e.g. lyrics following a song. */ keep?: boolean; content: ReactNode }[] }) {
   const [active, setActive] = useState(tabs[0]?.key);
   const current = tabs.find((t) => t.key === active) ?? tabs[0];
   return (
@@ -28,7 +28,13 @@ export function HubTabs({ tabs }: { tabs: { key: string; label: string; badge?: 
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1">{current?.content}</div>
+      {tabs.map((t) =>
+        t.key === current?.key || t.keep ? (
+          <div key={t.key} className="min-h-0 flex-1" hidden={t.key !== current?.key}>
+            {t.content}
+          </div>
+        ) : null,
+      )}
     </div>
   );
 }

@@ -168,10 +168,13 @@ export function KioskShell({
       setDimmed(false);
     };
     window.addEventListener("pointerdown", wake, { capture: true });
+    // Following song lyrics counts as using the screen (components/lyrics/lyrics-panel.tsx).
+    window.addEventListener("hm:kiosk-activity", wake);
     return () => {
       clearInterval(tick);
       clearInterval(refresh);
       window.removeEventListener("pointerdown", wake, { capture: true });
+      window.removeEventListener("hm:kiosk-activity", wake);
     };
   }, [refreshData]);
 
