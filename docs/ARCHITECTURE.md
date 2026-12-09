@@ -498,6 +498,21 @@ same lists plus setup. Both are thin pages over module APIs:
   ticked shopping items after 12 hours (and a list left empty by that) and
   returned items after 30 days.
 
+## Lyrics tab
+
+`src/core/music`: a 🎵 Lyrics tab on the kitchen screen (kept mounted while
+other tabs are open) and `/lyrics` in the app. Tapping Listen records ~10 s
+with `MediaRecorder` (mic opened on tap, closed right after);
+`identifySongAction` (kiosk ability `lyrics.listen`, child-safe, rate limited
+30/hour per screen or member and 150/day for the household) passes the clip
+in memory to AudD (`recognize.ts`, token `audd` in `core/ai/keys.ts`, set under
+Settings > Kitchen screen > Song lyrics or `AUDD_API_TOKEN`), then asks LRCLIB
+for lyrics by title and artist (`lyrics.ts`, cached a day). AudD's timecode
+(where the clip started in the song) anchors the synced lines in the browser;
+⏪/⏩ nudge by a second and "Listen again" resyncs. While following, the panel
+fires `hm:kiosk-activity` so the kitchen screen doesn't dim. Google Home / Cast
+and YouTube Music have no now-playing API, which is why this listens instead.
+
 ## Database
 
 Drizzle ORM on Postgres. Migrations live in `drizzle/` and are generated with

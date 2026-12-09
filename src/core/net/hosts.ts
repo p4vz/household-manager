@@ -38,6 +38,10 @@ export const STATIC_OUTBOUND_HOSTS = [
   "fcm.googleapis.com",
   "web.push.apple.com",
   "updates.push.services.mozilla.com",
+  // Lyrics tab: AudD song recognition (a short mic clip, only when someone taps Listen; never stored)
+  "api.audd.io",
+  // Lyrics tab: LRCLIB lyrics (keyless; only the song title and artist are sent)
+  "lrclib.net",
 ] as const;
 
 export const OUTBOUND_HOSTS: ReadonlySet<string> = new Set<string>(STATIC_OUTBOUND_HOSTS);

@@ -1,5 +1,5 @@
 import { AI_PROVIDERS, type AiProvider } from "@/core/ai/settings";
-import { KEY_IDS, allApiKeyStatus, type KeyId } from "@/core/ai/keys";
+import { AI_KEY_IDS, allApiKeyStatus, type KeyId } from "@/core/ai/keys";
 import { HashTabs } from "@/components/ui/hash-tabs";
 import { getAiSettings } from "@/core/ai/store";
 import { AiApiKeys, type KeyRowStatus } from "@/components/ai-api-keys";
@@ -68,6 +68,7 @@ const KEY_LABELS: Record<KeyId, string> = {
   claude_subscription: "Claude subscription token",
   anthropic: "Claude API key (backup)",
   gemini: "Gemini API key",
+  audd: "AudD API token",
 };
 const KEY_HELP: Record<KeyId, Pick<KeyRowStatus, "placeholder" | "help" | "getKeyUrl">> = {
   claude_subscription: {
@@ -80,6 +81,11 @@ const KEY_HELP: Record<KeyId, Pick<KeyRowStatus, "placeholder" | "help" | "getKe
     getKeyUrl: "https://console.anthropic.com/settings/keys",
   },
   gemini: { placeholder: "AIza…", getKeyUrl: "https://aistudio.google.com/app/apikey" },
+  audd: {
+    placeholder: "Your AudD API token",
+    help: "Sign up at AudD, then copy the API token from its dashboard. The first 300 songs are free, then about $5 per 1,000.",
+    getKeyUrl: "https://dashboard.audd.io/",
+  },
 };
 
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
@@ -117,7 +123,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
     anthropic: keys.anthropic.source !== null || keys.claude_subscription.source !== null,
   };
   // Only masked hints and dates go to the browser.
-  const keyRows: KeyRowStatus[] = KEY_IDS.map((p) => ({
+  const keyRow = (p: KeyId): KeyRowStatus => ({
     provider: p,
     label: KEY_LABELS[p],
     source: keys[p].source,
@@ -125,7 +131,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
     savedAt: keys[p].savedAt,
     envAlsoSet: keys[p].envAlsoSet,
     ...KEY_HELP[p],
-  }));
+  });
+  const keyRows = AI_KEY_IDS.map(keyRow);
 
   return (
     <section className="max-w-2xl space-y-6">
@@ -135,7 +142,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
         tabs={[
           { id: "connections", label: "Connections", aliases: ["bank-sync", "google-calendar", "email", "backups"] },
           { id: "phone", label: "Phone", aliases: ["notifications", "phone-app"] },
-          { id: "kitchen", label: "Kitchen screen", aliases: ["slideshow", "kiosk"] },
+          { id: "kitchen", label: "Kitchen screen", aliases: ["slideshow", "kiosk", "lyrics"] },
           { id: "ai", label: "AI", aliases: ["ai-config", "assistants"] },
         ]}
         panels={{
@@ -250,6 +257,15 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                   ))}
                 </ul>
               )}
+            </div>
+            <div id="lyrics" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
+              <h2 className="text-lg font-semibold">Song lyrics</h2>
+              <p className="text-sm opacity-80">
+                The Lyrics tab (kitchen screen and phone app) names the song playing from a 10-second mic clip and shows its words,
+                synced to the song when possible. Recognition uses AudD; the clip is passed through and never kept. Words come from
+                LRCLIB (free). The token is stored encrypted and never shown again.
+              </p>
+              <AiApiKeys rows={[keyRow("audd")]} actions={{ save: saveApiKeyAction, test: testApiKeyAction, remove: removeApiKeyAction }} />
             </div>
             <div id="slideshow" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
               <h2 className="text-lg font-semibold">Kitchen screen slideshow</h2>

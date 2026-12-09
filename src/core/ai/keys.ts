@@ -5,7 +5,8 @@ import { outboundFetch } from "@/core/net/outbound";
 import { AI_PROVIDERS, type AiProvider } from "./settings";
 
 /**
- * API keys for the AI providers, plus the Claude subscription token.
+ * API keys for the AI providers, plus the Claude subscription token, plus
+ * the AudD token that identifies songs for the Lyrics tab (core/music).
  *
  * "claude_subscription" is the long-lived token printed by `claude setup-token`
  * (Claude Code's subscription sign-in). With it, Claude calls run through
@@ -21,13 +22,16 @@ import { AI_PROVIDERS, type AiProvider } from "./settings";
  * ever sees a masked hint ("sk-ant-…abcd") worked out at save time.
  */
 
-export const KEY_IDS = ["claude_subscription", "anthropic", "gemini"] as const;
+export const KEY_IDS = ["claude_subscription", "anthropic", "gemini", "audd"] as const;
+/** The keys of AI providers (shown under Settings > AI). "audd" is shown under Kitchen screen > Song lyrics. */
+export const AI_KEY_IDS = ["claude_subscription", "anthropic", "gemini"] as const satisfies readonly KeyId[];
 export type KeyId = (typeof KEY_IDS)[number];
 
 const ENV: Record<KeyId, string> = {
   gemini: "GEMINI_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
   claude_subscription: "CLAUDE_CODE_OAUTH_TOKEN",
+  audd: "AUDD_API_TOKEN",
 };
 
 const settingKey = (provider: KeyId) => `ai.key.${provider}`;
@@ -64,6 +68,7 @@ export function checkApiKeyShape(provider: KeyId, key: string): string | null {
   }
   if (provider === "anthropic" && !key.startsWith("sk-ant-")) return "Claude API keys start with sk-ant-.";
   if (provider === "gemini" && key.startsWith("sk-")) return "That looks like a Claude or OpenAI key, not a Gemini key.";
+  if (provider === "audd" && !/^[A-Za-z0-9]+$/.test(key)) return "AudD API tokens are letters and digits only.";
   return null;
 }
 
@@ -137,6 +142,10 @@ export async function testApiKey(provider: KeyId, key?: string): Promise<KeyTest
   if (provider === "claude_subscription") {
     const { testSubscriptionToken } = await import("./claude-code");
     return testSubscriptionToken(k);
+  }
+  if (provider === "audd") {
+    const { testAuddToken } = await import("@/core/music/recognize");
+    return testAuddToken(k);
   }
   let res: Response;
   try {
