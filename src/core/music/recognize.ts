@@ -1,14 +1,21 @@
 import "server-only";
+import { z } from "zod";
 import { getApiKey, type KeyTestResult } from "@/core/ai/keys";
+import { runGeminiAudioStructured } from "@/core/ai/run";
 import { outboundFetch } from "@/core/net/outbound";
 import { parseTimecode } from "./lrc";
 
 /**
- * Song recognition for the Lyrics tab, through AudD (api.audd.io). The
- * browser records a short clip only when someone taps the mic; the clip is
- * passed straight through to AudD in memory and dropped. It is never
- * written to disk or the database and never logged. Only the AudD token
- * (Settings > Kitchen screen > Song lyrics, or AUDD_API_TOKEN) goes with it.
+ * Song recognition for the Lyrics tab. The browser records a short clip
+ * only when someone taps the mic; the clip is passed through in memory and
+ * dropped. It is never written to disk or the database and never logged.
+ *
+ * AudD (api.audd.io, token in Settings > Kitchen screen > Song lyrics or
+ * AUDD_API_TOKEN) goes first when set: it is a real fingerprint match and
+ * says where in the song the clip started. Gemini (the Gemini API key in
+ * Settings > AI) is used when there is no AudD token, or AudD can't name the
+ * song or isn't working. Gemini also reports a few words it heard, so the
+ * lyrics can be lined up without a timecode.
  */
 
 export const MAX_CLIP_BYTES = 2 * 1024 * 1024;
@@ -17,8 +24,11 @@ export type RecognizedSong = {
   title: string;
   artist: string;
   album: string | null;
-  /** Where in the song the clip started, in seconds (null if AudD didn't say). */
+  /** Where in the song the clip started, in seconds (null if unknown). */
   offset: number | null;
+  /** A few words sung in the clip (Gemini only), to line up the lyrics when there's no offset. Never shown. */
+  heard?: string | null;
+  via: "audd" | "gemini";
 };
 
 export type RecognizeResult =
@@ -51,10 +61,71 @@ export function toRecognizeResult(body: AuddBody): RecognizeResult {
   const title = str(r.title);
   const artist = str(r.artist);
   if (!title || !artist) return { ok: true, song: null };
-  return { ok: true, song: { title, artist, album: str(r.album), offset: parseTimecode(r.timecode) } };
+  return { ok: true, song: { title, artist, album: str(r.album), offset: parseTimecode(r.timecode), via: "audd" } };
+}
+
+/** True when some recognizer can run: an AudD token or a Gemini key. */
+export async function recognitionConfigured(): Promise<boolean> {
+  return Boolean((await getApiKey("audd")) || (await getApiKey("gemini")));
 }
 
 export async function recognizeSong(clip: Blob): Promise<RecognizeResult> {
+  const audd = (await getApiKey("audd")) ? await recognizeWithAudd(clip) : null;
+  if (audd?.ok && audd.song) return audd;
+  if (!(await getApiKey("gemini"))) {
+    return audd ?? { ok: false, reason: "no_key", message: "Song recognition isn't set up yet. Add a Gemini key in Settings > AI, or an AudD token in Settings > Kitchen screen." };
+  }
+  const gemini = await recognizeWithGemini(clip);
+  // If Gemini fails too, AudD's own answer (a clear "no match" or its error) is the better one to show.
+  if (!gemini.ok && audd) return audd;
+  return gemini;
+}
+
+const GeminiSong = z.object({
+  found: z.boolean().describe("true only if you are confident which recorded song this is"),
+  title: z.string().max(200).nullable(),
+  artist: z.string().max(200).nullable(),
+  album: z.string().max(200).nullable(),
+  heardWords: z.string().max(200).nullable().describe("up to 12 consecutive sung words you clearly heard, or null if none"),
+  offsetSeconds: z.number().min(0).max(3600).nullable().describe("your best estimate of where in the original song the clip starts, or null"),
+});
+
+/** Gemini's answer into a song. Exported for tests. */
+export function fromGemini(out: z.infer<typeof GeminiSong>): RecognizeResult {
+  const title = str(out.title);
+  const artist = str(out.artist);
+  if (!out.found || !title || !artist) return { ok: true, song: null };
+  return {
+    ok: true,
+    song: { title, artist, album: str(out.album), offset: out.offsetSeconds ?? null, heard: str(out.heardWords), via: "gemini" },
+  };
+}
+
+/** Gemini can't read WebM; the browser sends WAV, so only safe types are named. */
+function audioType(clip: Blob): string {
+  const t = clip.type.split(";")[0].trim().toLowerCase();
+  return ["audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/aac", "audio/ogg", "audio/flac", "audio/mp4", "audio/webm"].includes(t) ? t : "audio/wav";
+}
+
+async function recognizeWithGemini(clip: Blob): Promise<RecognizeResult> {
+  try {
+    const out = await runGeminiAudioStructured({
+      system:
+        "You identify commercially released songs from a short recording made in a room (music from a speaker, maybe with talking). " +
+        "Answer only about the audio. If you are not confident, set found to false. Do not guess a song from a few common words.",
+      task: "Which song is playing in this recording? Give its title, main artist and album, a few words you heard sung, and where in the song the recording starts.",
+      audio: { data: Buffer.from(await clip.arrayBuffer()), mediaType: audioType(clip) },
+      schema: GeminiSong,
+    });
+    return fromGemini(out);
+  } catch (err) {
+    // Only the error's kind: never the clip, the key or the provider's response.
+    console.warn(`[lyrics] Gemini recognition failed (${err instanceof Error ? err.name : "error"})`);
+    return { ok: false, reason: "unavailable", message: "Song recognition isn't working right now. Try again in a minute." };
+  }
+}
+
+async function recognizeWithAudd(clip: Blob): Promise<RecognizeResult> {
   const token = await getApiKey("audd");
   if (!token) return { ok: false, reason: "no_key", message: "Song recognition isn't set up yet. Add an AudD token in Settings > Kitchen screen." };
   const form = new FormData();

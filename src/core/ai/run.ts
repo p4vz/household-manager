@@ -192,3 +192,35 @@ const EXTRACT_SYSTEM =
 function extractPrompt(task: string, notes: string, sources: WebSource[]): string {
   return `${task}\n\nNOTES:\n${notes}\n\nSOURCES:\n${sources.map((s) => `- ${s.title ?? ""} ${s.url}`).join("\n")}`;
 }
+
+/**
+ * Names the song in a short audio clip with Gemini (Lyrics tab, when there is
+ * no AudD token or AudD doesn't know the song). Always Gemini, whatever the
+ * active provider, because Claude can't listen to audio. Only the clip is
+ * sent: no household data. Needs the Gemini API key.
+ */
+export async function runGeminiAudioStructured<S extends z.ZodType>(opts: {
+  system: string;
+  task: string;
+  audio: { data: Buffer; mediaType: string };
+  schema: S;
+}): Promise<z.infer<S>> {
+  const settings = await getAiSettings();
+  const result = await generateText({
+    model: await languageModel({ ...settings, provider: "gemini" }, "fast"),
+    system: opts.system,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "file", data: opts.audio.data, mediaType: opts.audio.mediaType },
+          { type: "text", text: opts.task },
+        ],
+      },
+    ],
+    output: Output.object({ schema: opts.schema }),
+    maxRetries: 1,
+    abortSignal: AbortSignal.timeout(30_000),
+  });
+  return result.output as z.infer<S>;
+}

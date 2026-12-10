@@ -33,7 +33,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           The Lyrics tab records about 10 seconds from the microphone only when someone taps Listen. The clip is sent to a song
-          recognition service (AudD) to name the song and is never stored; only the song&apos;s title and artist are used to look up
+          recognition service (AudD, or Google Gemini when AudD isn&apos;t set up or can&apos;t name it) to name the song and is never stored; only the song&apos;s title and artist are used to look up
           its words (LRCLIB).
         </li>
         <li>

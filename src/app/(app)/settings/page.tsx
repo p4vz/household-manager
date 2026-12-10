@@ -262,8 +262,9 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
               <h2 className="text-lg font-semibold">Song lyrics</h2>
               <p className="text-sm opacity-80">
                 The Lyrics tab (kitchen screen and phone app) names the song playing from a 10-second mic clip and shows its words,
-                synced to the song when possible. Recognition uses AudD; the clip is passed through and never kept. Words come from
-                LRCLIB (free). The token is stored encrypted and never shown again.
+                synced to the song when possible. Words come from LRCLIB (free). Recognition uses AudD when a token is saved here
+                (most accurate, exact timing), and otherwise, or when AudD can&apos;t name the song, Gemini with the Gemini key under AI.
+                The clip is passed through and never kept. The token is stored encrypted and never shown again.
               </p>
               <AiApiKeys rows={[keyRow("audd")]} actions={{ save: saveApiKeyAction, test: testApiKeyAction, remove: removeApiKeyAction }} />
             </div>

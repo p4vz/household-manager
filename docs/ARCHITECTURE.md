@@ -507,7 +507,13 @@ with `MediaRecorder` (mic opened on tap, closed right after);
 30/hour per screen or member and 150/day for the household) passes the clip
 in memory to AudD (`recognize.ts`, token `audd` in `core/ai/keys.ts`, set under
 Settings > Kitchen screen > Song lyrics or `AUDD_API_TOKEN`), then asks LRCLIB
-for lyrics by title and artist (`lyrics.ts`, cached a day). AudD's timecode
+for lyrics by title and artist. With no AudD token, or when AudD finds
+nothing or fails, Gemini names the song instead (`runGeminiAudioStructured`,
+always Gemini's fast model since Claude can't hear audio); the browser sends
+16 kHz mono WAV so Gemini can read it. Gemini has no exact timecode, so the
+words it heard are matched to the synced lines (`lineMatchingHeard`) to
+place the clip, and the heard words are dropped before the answer reaches
+the browser. LRCLIB lookup (`lyrics.ts`, cached a day). AudD's timecode
 (where the clip started in the song) anchors the synced lines in the browser;
 ⏪/⏩ nudge by a second and "Listen again" resyncs. While following, the panel
 fires `hm:kiosk-activity` so the kitchen screen doesn't dim. Google Home / Cast

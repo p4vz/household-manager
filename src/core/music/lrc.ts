@@ -100,3 +100,24 @@ export function pickLyrics<T extends LyricsCandidate>(found: T[], title: string,
   }
   return best?.c ?? null;
 }
+
+/**
+ * Where a clip sits in the song, from a few words heard in it: the synced
+ * line that shares the most words with them (at least two, and over half of
+ * the heard ones). Returns that line's time, or null when nothing fits.
+ */
+export function lineMatchingHeard(lines: LyricLine[], heard: string): number | null {
+  const h = words(heard);
+  if (h.length < 2) return null;
+  let best: { at: number; score: number } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    // A line and the next together, since a clip often spans a line break.
+    // Ties go to the line that holds more of the words itself, so the clip isn't placed a line early.
+    const pair = new Set(words(`${lines[i].text} ${lines[i + 1]?.text ?? ""}`));
+    const own = new Set(words(lines[i].text));
+    const hits = h.filter((w) => pair.has(w)).length;
+    const score = hits * 100 + h.filter((w) => own.has(w)).length;
+    if (hits >= 2 && hits / h.length > 0.5 && (!best || score > best.score)) best = { at: lines[i].at, score };
+  }
+  return best?.at ?? null;
+}
