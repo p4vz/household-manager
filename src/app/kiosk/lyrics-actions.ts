@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { kioskAction } from "@/core/actions/kiosk-action";
+import { lineMatchingHeard } from "@/core/music/lrc";
 import { findLyrics, type SongLyrics } from "@/core/music/lyrics";
 import { MAX_CLIP_BYTES, recognizeSong, type RecognizedSong } from "@/core/music/recognize";
 import { rateLimit } from "@/core/net/rate-limit";
@@ -9,12 +10,12 @@ import { rateLimit } from "@/core/net/rate-limit";
 /**
  * The Lyrics tab, on the kitchen screen and in the phone app: name the song
  * playing from a short mic clip, then fetch its words. The clip goes to
- * AudD in memory and is dropped (never stored or logged). Each AudD call is
- * billed, so calls are capped per screen or member and for the household.
+ * AudD and/or Gemini in memory and is dropped (never stored or logged). Each
+ * call is billed, so calls are capped per screen or member and for the household.
  */
 
 export type IdentifySongResult =
-  | { status: "found"; song: RecognizedSong; lyrics: SongLyrics | null }
+  | { status: "found"; song: Omit<RecognizedSong, "heard">; lyrics: SongLyrics | null }
   | { status: "no_match" }
   | { status: "error"; message: string };
 
@@ -34,6 +35,14 @@ export const identifySongAction = kioskAction("lyrics.listen", clipInput, async 
   const recognized = await recognizeSong(clip);
   if (!recognized.ok) return { status: "error", message: recognized.message };
   if (!recognized.song) return { status: "no_match" };
-  const lyrics = await findLyrics(recognized.song.title, recognized.song.artist);
-  return { status: "found", song: recognized.song, lyrics };
+  const { heard, ...song } = recognized.song;
+  const lyrics = await findLyrics(song.title, song.artist);
+  // Gemini gives no exact timecode: line the words up with what it heard
+  // instead (the heard words fall somewhere in the 10-second clip, so start
+  // a few seconds before their line). Its own estimate is the fallback.
+  if (song.via === "gemini" && heard && lyrics?.synced) {
+    const at = lineMatchingHeard(lyrics.synced, heard);
+    if (at !== null) song.offset = Math.max(0, at - 4);
+  }
+  return { status: "found", song, lyrics };
 });

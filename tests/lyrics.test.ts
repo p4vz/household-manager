@@ -59,7 +59,7 @@ describe("AudD answers", async () => {
   it("reads a match", () => {
     expect(toRecognizeResult({ status: "success", result: { artist: "A", title: "T", album: "Al", timecode: "01:10" } })).toEqual({
       ok: true,
-      song: { title: "T", artist: "A", album: "Al", offset: 70 },
+      song: { title: "T", artist: "A", album: "Al", offset: 70, via: "audd" },
     });
   });
   it("treats an empty result as no match", () => {
@@ -70,5 +70,31 @@ describe("AudD answers", async () => {
     const r = toRecognizeResult({ status: "error", error: { error_code: 900, error_message: "secret echo" } });
     expect(r).toMatchObject({ ok: false, reason: "bad_key" });
     expect(JSON.stringify(r)).not.toContain("secret echo");
+  });
+});
+
+describe("Gemini answers", async () => {
+  const { fromGemini } = await import("@/core/music/recognize");
+  const base = { album: null, heardWords: null, offsetSeconds: null };
+  it("needs confidence, a title and an artist", () => {
+    expect(fromGemini({ ...base, found: false, title: "T", artist: "A" })).toEqual({ ok: true, song: null });
+    expect(fromGemini({ ...base, found: true, title: "T", artist: null })).toEqual({ ok: true, song: null });
+    expect(fromGemini({ ...base, found: true, title: "T", artist: "A", heardWords: "hello there", offsetSeconds: 30 })).toEqual({
+      ok: true,
+      song: { title: "T", artist: "A", album: null, offset: 30, heard: "hello there", via: "gemini" },
+    });
+  });
+});
+
+describe("lining up heard words", async () => {
+  const { lineMatchingHeard } = await import("@/core/music/lrc");
+  const lines = parseLrc("[00:10]walking down the road tonight\n[00:15]under silver moon\n[00:20]never coming home again");
+  it("finds the line, across a line break", () => {
+    expect(lineMatchingHeard(lines, "never coming home")).toBe(20);
+    expect(lineMatchingHeard(lines, "road tonight under silver")).toBe(10);
+  });
+  it("refuses weak matches", () => {
+    expect(lineMatchingHeard(lines, "the")).toBeNull();
+    expect(lineMatchingHeard(lines, "something else entirely here")).toBeNull();
   });
 });

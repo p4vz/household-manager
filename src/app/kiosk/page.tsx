@@ -28,7 +28,7 @@ import { addChoreDoneAction, choreLogAction, removeChoreDoneAction } from "./cho
 import { loadHub } from "./load";
 import { identifySongAction } from "./lyrics-actions";
 import { LyricsPanel } from "@/components/lyrics/lyrics-panel";
-import { apiKeyStatus } from "@/core/ai/keys";
+import { recognitionConfigured } from "@/core/music/recognize";
 import { slideshowIdsAction, slideshowPhotoAction } from "./slideshow-actions";
 import { shoppingActions } from "./shopping-actions-map";
 
@@ -51,7 +51,7 @@ export default async function KioskPage() {
   const actor = { kind: "kiosk" as const, adultUntil: device.adultUntil };
   const adult = isAdult(actor);
   const hub = await loadHub();
-  const lyricsReady = (await apiKeyStatus("audd")).source !== null;
+  const lyricsReady = await recognitionConfigured();
   // Keep the Google mirror fresh while the screen is on: the page refreshes
   // every 30 s, and pulls from Google when the copy is over 90 s old.
   after(() =>

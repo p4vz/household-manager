@@ -11,7 +11,7 @@ import { currentLineIndex, type LyricLine } from "@/core/music/lrc";
  * as the clip is taken; nothing is kept.
  */
 
-type Song = { title: string; artist: string; album: string | null; offset: number | null };
+type Song = { title: string; artist: string; album: string | null; offset: number | null; via: "audd" | "gemini" };
 type Lyrics = { synced: LyricLine[] | null; plain: string | null; instrumental: boolean; duration: number | null };
 export type IdentifyResult = { status: "found"; song: Song; lyrics: Lyrics | null } | { status: "no_match" } | { status: "error"; message: string };
 
@@ -31,6 +31,46 @@ function pickMime(): string | undefined {
   if (typeof MediaRecorder === "undefined") return undefined;
   for (const t of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]) if (MediaRecorder.isTypeSupported(t)) return t;
   return undefined;
+}
+
+/**
+ * The recording as 16 kHz mono WAV: every recognizer reads WAV (Gemini can't
+ * read the WebM that Chrome records), and 10 seconds is only ~320 KB.
+ * Falls back to the original recording if the browser can't decode it.
+ */
+async function toWav(clip: Blob): Promise<Blob> {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx || typeof OfflineAudioContext === "undefined") return clip;
+    const ctx = new Ctx();
+    const decoded = await ctx.decodeAudioData(await clip.arrayBuffer());
+    void ctx.close();
+    const rate = 16_000;
+    const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * rate), rate);
+    const src = offline.createBufferSource();
+    src.buffer = decoded;
+    src.connect(offline.destination);
+    src.start();
+    const pcm = (await offline.startRendering()).getChannelData(0);
+    const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+    const text = (at: number, s: string) => [...s].forEach((c, i) => out.setUint8(at + i, c.charCodeAt(0)));
+    text(0, "RIFF");
+    out.setUint32(4, 36 + pcm.length * 2, true);
+    text(8, "WAVEfmt ");
+    out.setUint32(16, 16, true);
+    out.setUint16(20, 1, true);
+    out.setUint16(22, 1, true);
+    out.setUint32(24, rate, true);
+    out.setUint32(28, rate * 2, true);
+    out.setUint16(32, 2, true);
+    out.setUint16(34, 16, true);
+    text(36, "data");
+    out.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+    return new Blob([out.buffer], { type: "audio/wav" });
+  } catch {
+    return clip;
+  }
 }
 
 function micError(err: unknown): string {
@@ -86,10 +126,12 @@ export function LyricsPanel({ identify, configured, large = false }: { identify:
     rec.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
       if (cancelled.current) return;
-      const clip = new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" });
+      const recorded = new Blob(chunks, { type: rec.mimeType || mime || "audio/webm" });
       chunks.length = 0;
       setPhase({ kind: "naming" });
       try {
+        const clip = await toWav(recorded);
+        if (cancelled.current) return;
         const res = await identify({ clip });
         if (cancelled.current) return;
         if (res.status === "found") {
@@ -187,7 +229,7 @@ export function LyricsPanel({ identify, configured, large = false }: { identify:
       {configured ? (
         listenButton(phase.kind === "idle" ? "Listen" : "Try again")
       ) : (
-        <p className="max-w-sm text-sm opacity-70">Song recognition isn&apos;t set up yet. A member adds an AudD token in Settings &gt; Kitchen screen &gt; Song lyrics.</p>
+        <p className="max-w-sm text-sm opacity-70">Song recognition isn&apos;t set up yet. A member adds a Gemini key in Settings &gt; AI, or an AudD token in Settings &gt; Kitchen screen &gt; Song lyrics.</p>
       )}
       <p className="max-w-sm text-xs opacity-60">The mic records about 10 seconds only when you tap. The clip is used to name the song and isn&apos;t kept.</p>
     </Centered>
@@ -258,6 +300,9 @@ function FoundSong({
           Clear
         </button>
       </div>
+      {canFollow && song.via === "gemini" && !over ? (
+        <p className="text-sm opacity-70">Timing is approximate. If the highlight is off, use ⏪ / ⏩ or Listen again.</p>
+      ) : null}
       {over ? <p className="rounded-xl bg-amber-100 px-3 py-2 text-amber-900">The song has probably ended. Tap Listen again for the next one.</p> : null}
       <div ref={box} className="relative min-h-0 flex-1 overflow-y-auto rounded-2xl bg-white px-4 py-6">
         {lyrics?.instrumental && !synced && !lyrics.plain ? (

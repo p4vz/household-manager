@@ -378,7 +378,7 @@ fails if `fetch(` is used anywhere else.
 | `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, `www.googleapis.com` | Google sign-in; Google Calendar (two-way family calendar sync, `calendar.events`) |
 | `gmail.googleapis.com` | return emails: read-only search of the mailboxes each member connected (`gmail.readonly`) |
 | `bridge.simplefin.org`, `beta-bridge.simplefin.org` | bank sync |
-| `generativelanguage.googleapis.com` | Gemini |
+| `generativelanguage.googleapis.com` | Gemini; also the Lyrics tab's song recognition when there is no AudD token or AudD can't name the song (the 10-second clip only, as WAV, nothing about the household) |
 | `api.anthropic.com` | Claude |
 | `geocoding-api.open-meteo.com`, `api.open-meteo.com` | trips: place lookup and weather forecast; home weather on the kiosk and home page (coordinates from `HOME_WEATHER` only; keyless) |
 | `en.wikipedia.org` | trips: article summary that grounds generated trivia (keyless) |
