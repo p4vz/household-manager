@@ -1,27 +1,18 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { CURRENT_VERSION } from "@/components/pwa/app-version";
+import type { HubPulse } from "./pulse";
+import { useHubPulse } from "./use-hub-pulse";
 
 /**
- * Re-renders the page from the server every `ms` while it is on screen, and
- * straight away when the app comes back to the foreground, so a change made
- * on the kitchen screen shows up on a phone without pulling to refresh.
+ * Keeps a phone page in step with the kitchen screen and other phones: it
+ * checks the two hub indicators (pulse.ts) while on screen, and as soon as
+ * the app comes back to the foreground, and re-renders only when the data
+ * moved. A new build is left to the app's own update banner.
  */
-export function LiveRefresh({ ms = 45_000 }: { ms?: number }) {
+export function LiveRefresh({ pulse, pulseData }: { pulse: (input: Record<string, never>) => Promise<HubPulse>; pulseData: string }) {
   const router = useRouter();
-  useEffect(() => {
-    const tick = setInterval(() => {
-      if (document.visibilityState === "visible") router.refresh();
-    }, ms);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") router.refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearInterval(tick);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [router, ms]);
+  useHubPulse(pulse, pulseData, CURRENT_VERSION, { onChange: () => router.refresh() });
   return null;
 }

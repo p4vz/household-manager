@@ -19,6 +19,8 @@ import {
 } from "../../kiosk/actions";
 import { addEventPhotoAction, createEventAction, eventPhotosAction, updateEventAction } from "../../kiosk/calendar-actions";
 import { loadHub } from "../../kiosk/load";
+import { currentPulseData } from "../../kiosk/pulse";
+import { hubPulseAction } from "../../kiosk/pulse-actions";
 import { shoppingActions } from "../../kiosk/shopping-actions-map";
 import {
   addChoreAction,
@@ -43,6 +45,7 @@ import {
 /** Phone companion to the kitchen kiosk: calendar, lists, chores, returns, upkeep and setup. Refreshes every 45 s. */
 export default async function FamilyPage() {
   const user = await requireUserOrRedirect();
+  const pulseData = await currentPulseData();
   const [hub, found] = await Promise.all([loadHub(), listReturnSuggestions(memberFromLabel(user.owner))]);
   // Found in this member's own mailboxes; never loaded for the other member or the kiosk.
   const suggestions: SuggestionView[] = found.map((s) => ({
@@ -119,7 +122,7 @@ export default async function FamilyPage() {
           syncCalendar: syncCalendarAction.bind(null, {}),
         }}
       />
-      <LiveRefresh />
+      <LiveRefresh pulse={hubPulseAction} pulseData={pulseData} />
     </section>
   );
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { markHubChanged } from "@/core/kiosk/pulse";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/core/db/client";
 import { adapterFor, KITCHEN_DELETABLE, KITCHEN_ENTITIES, KITCHEN_OWNER, sameFields, type AssistantCtx, type Fields } from "./entities";
@@ -166,6 +167,8 @@ export async function applyChangeset(ctx: AssistantCtx, id: string) {
     .update(assistantChangesets)
     .set({ status: await rollUp(id), decidedAt: new Date() })
     .where(eq(assistantChangesets.id, id));
+  // Assistant changes reach the kitchen screen and phone hub on their next check.
+  await markHubChanged().catch(() => undefined);
 }
 
 export async function discardChangeset(ctx: AssistantCtx, id: string) {
@@ -211,6 +214,8 @@ export async function undoChange(ctx: AssistantCtx, changeId: string) {
   await ownSet(ctx, c.changesetId);
   await undoOne(ctx, c);
   await db().update(assistantChangesets).set({ status: await rollUp(c.changesetId) }).where(eq(assistantChangesets.id, c.changesetId));
+
+  await markHubChanged().catch(() => undefined);
 }
 
 export async function undoChangeset(ctx: AssistantCtx, id: string) {
@@ -218,6 +223,8 @@ export async function undoChangeset(ctx: AssistantCtx, id: string) {
   const changes = await changesOf(id);
   for (const c of changes.reverse()) await undoOne(ctx, c);
   await db().update(assistantChangesets).set({ status: await rollUp(id) }).where(eq(assistantChangesets.id, id));
+
+  await markHubChanged().catch(() => undefined);
 }
 
 async function rollUp(id: string): Promise<ChangesetStatus> {

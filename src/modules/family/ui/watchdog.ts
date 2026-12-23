@@ -2,12 +2,15 @@
  * Self-recovery rules for the kitchen kiosk. Pure, so they are unit tested;
  * the timers live in useKioskWatchdog() (kiosk-shell.tsx).
  *
- * The kiosk re-renders from the server every 30 s. Each fresh render brings
- * a new `renderedAt`. The watchdog reloads the whole page when:
+ * The kiosk checks in with the server (pulse.ts) and re-renders only when
+ * something changed. Each fresh render brings a new `renderedAt`, and each
+ * check-in that reaches the server counts as a sign of life. The watchdog
+ * reloads the whole page when:
  *
- * - renders have stopped arriving for STALL_MS while the server answers
- *   pings (a stuck router, a dead Server Action, a deploy that left the old
- *   page's code behind), or
+ * - a re-render it asked for hasn't arrived within STALL_MS, or no sign of
+ *   life has come for the expected gap between check-ins plus STALL_MS,
+ *   while the server answers pings (a stuck router, a dead Server Action, a
+ *   deploy that left the old page's code behind), or
  * - it is the nightly fresh start (NIGHTLY_HOUR, household time), which
  *   clears slow memory leaks on a screen that runs for weeks.
  *
@@ -33,8 +36,12 @@ export const UPDATE_IDLE_MS = 60_000;
 export const UPDATE_MAX_WAIT_MS = 10 * 60_000;
 
 export type WatchdogState = {
-  /** Last time a fresh server render arrived (client clock). */
+  /** Last sign of life: a fresh server render or a check-in that reached the server (client clock). */
   lastRenderAt: number;
+  /** Set when a re-render was asked for; cleared when it arrives. */
+  awaitingRenderSince?: number | null;
+  /** How long the page may go without a sign of life (the check-in gap plus STALL_MS). */
+  stallMs?: number;
   /** Ping results: whether the last ping reached the server. */
   online: boolean;
   /** Set when the screen went offline; cleared after the recovery reload. */
@@ -72,7 +79,8 @@ export function decide(s: WatchdogState, now: number, hourInHousehold: number): 
   const capped = recent.length >= MAX_RELOADS;
 
   let reason: "stalled" | "nightly" | null = null;
-  if (now - s.lastRenderAt > STALL_MS) reason = "stalled";
+  const awaiting = s.awaitingRenderSince ?? null;
+  if (now - s.lastRenderAt > (s.stallMs ?? STALL_MS) || (awaiting !== null && now - awaiting > STALL_MS)) reason = "stalled";
   else if (isNightlyReloadDue(now, s.loadedAt, hourInHousehold)) reason = "nightly";
 
   if (!reason) return { action: "none" };

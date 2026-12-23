@@ -16,6 +16,7 @@ import { CHORE_ICONS, openStoreCount } from "@/modules/family/api";
 import { CalendarPanel } from "@/modules/family/ui/calendar-panel";
 import { ChoreBoard } from "@/modules/family/ui/chore-board";
 import { HubTabs } from "@/modules/family/ui/hub-tabs";
+import { ForgetScreenData } from "@/modules/family/ui/forget-screen-data";
 import { KioskShell } from "@/modules/family/ui/kiosk-shell";
 import { PrintTodayButtons } from "@/modules/family/ui/print-today";
 import { ResizableSplit } from "@/modules/family/ui/resizable-split";
@@ -30,6 +31,8 @@ import { identifySongAction } from "./lyrics-actions";
 import { LyricsPanel } from "@/components/lyrics/lyrics-panel";
 import { recognitionConfigured } from "@/core/music/recognize";
 import { slideshowIdsAction, slideshowPhotoAction } from "./slideshow-actions";
+import { currentPulseData } from "./pulse";
+import { hubPulseAction } from "./pulse-actions";
 import { shoppingActions } from "./shopping-actions-map";
 
 /** Installs as its own full-screen landscape app (public/kiosk.webmanifest). */
@@ -50,10 +53,12 @@ export default async function KioskPage() {
   if (!device) return <NotKitchenScreen />;
   const actor = { kind: "kiosk" as const, adultUntil: device.adultUntil };
   const adult = isAdult(actor);
+  // Read before the data, so a change landing mid-render shows up on the next check-in.
+  const pulseData = await currentPulseData();
   const hub = await loadHub();
   const lyricsReady = await recognitionConfigured();
-  // Keep the Google mirror fresh while the screen is on: the page refreshes
-  // every 30 s, and pulls from Google when the copy is over 90 s old.
+  // Keep the Google mirror fresh while the screen is on: renders happen when
+  // something changed, and pull from Google when the copy is over 90 s old.
   after(() =>
     syncGoogleCalendarsIfStale(CALENDAR_MAX_AGE_MS).then(
       () => undefined,
@@ -74,6 +79,8 @@ export default async function KioskPage() {
       renderedAt={hub.renderedAt}
       weather={<WeatherWidget weather={hub.weather} size="kiosk" />}
       slideshow={{ ids: slideshowIdsAction, photo: slideshowPhotoAction }}
+      pulse={hubPulseAction}
+      pulseData={pulseData}
       header={
         <>
           <KioskControls
@@ -223,6 +230,7 @@ async function NotKitchenScreen() {
   if (!locked && !member) redirect("/kiosk/pair");
   return (
     <main className="flex min-h-screen items-center justify-center p-6">
+      <ForgetScreenData />
       <div className="w-full max-w-md space-y-5 rounded-2xl border p-8">
         {locked ? (
           <>

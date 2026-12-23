@@ -1,5 +1,6 @@
 "use client";
 
+import { forgetScreenData } from "./screen-store";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import {
@@ -206,6 +207,7 @@ function AdultMode({ until, unlock, lock, exit, ask, change }: AdultControls) {
                 await exit({});
                 rememberKitchenFullscreen(false);
                 await exitFullscreen().catch(() => undefined);
+                await forgetScreenData();
                 window.location.assign("/signin");
               })
             }

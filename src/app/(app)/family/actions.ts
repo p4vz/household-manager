@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/core/kiosk/pulse";
 import { z } from "zod";
 import { authedAction } from "@/core/actions/authed-action";
 import { CalendarWriteError, deleteGoogleEvent, removeEventPhoto } from "@/modules/calendar/api";

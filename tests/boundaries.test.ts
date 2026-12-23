@@ -160,7 +160,7 @@ describe("external surface", () => {
     const src = readFileSync(join(SRC, "app/kiosk/calendar-actions.ts"), "utf8");
     expect(src).not.toMatch(/authedAction\(|finance|trips/i);
     const imports = [...src.matchAll(/from "([^"]+)"/g)].map((m) => m[1]);
-    expect(imports).toEqual(["next/cache", "zod", "@/core/actions/kiosk-action", "@/modules/calendar/api"]);
+    expect(imports).toEqual(["@/core/kiosk/pulse", "zod", "@/core/actions/kiosk-action", "@/modules/calendar/api"]);
     expect(src).not.toMatch(/\b(delete\w*|remove\w*)\(/i);
     expect(src).not.toMatch(/deleteGoogleEvent/);
     // Events are deleted only by a member, or on the kitchen screen in adult mode (adult PIN),

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { screenDelete, screenGet, screenKeys, screenPut } from "./screen-store";
 
 export type SlideshowSource = {
   ids: (input: Record<string, never>) => Promise<string[]>;
@@ -9,6 +10,32 @@ export type SlideshowSource = {
 
 /** How long each photo stays up. */
 const SLIDE_MS = 12_000;
+const IDS_KEY = "slideshow:ids";
+const PHOTO_PREFIX = "slideshow:photo:";
+
+/**
+ * The photo list, from this screen's own copy while the hub data it was
+ * saved with (`rev`, the pulse's `data`) is still current; else from the
+ * server, dropping copies of photos no longer in the list.
+ */
+async function loadIds(source: SlideshowSource, rev: string): Promise<string[]> {
+  const kept = await screenGet<{ rev: string; ids: string[] }>(IDS_KEY);
+  if (kept && kept.rev === rev && Array.isArray(kept.ids)) return kept.ids;
+  const ids = await source.ids({});
+  await screenPut(IDS_KEY, { rev, ids });
+  const keep = new Set(ids.map((id) => PHOTO_PREFIX + id));
+  for (const k of await screenKeys(PHOTO_PREFIX)) if (!keep.has(k)) await screenDelete(k);
+  return ids;
+}
+
+/** A photo from this screen's copy, fetched once from the server the first time. */
+async function loadPhoto(source: SlideshowSource, id: string): Promise<string | null> {
+  const kept = await screenGet<string>(PHOTO_PREFIX + id);
+  if (typeof kept === "string") return kept;
+  const url = await source.photo({ id });
+  if (url) await screenPut(PHOTO_PREFIX + id, url);
+  return url;
+}
 
 function shuffled<T>(list: T[]): T[] {
   const a = [...list];
@@ -24,22 +51,23 @@ function shuffled<T>(list: T[]): T[] {
  * another, in a shuffled order, cross-fading, with a small clock. Covers the
  * whole screen so the waking tap presses nothing underneath. Shows
  * `fallback` (the dark cover) until the first photo arrives, or when there
- * are none.
+ * are none. Each photo is downloaded once and kept on the screen
+ * (screen-store.ts), so a night of slides costs the server nothing.
  */
-export function SleepSlideshow({ source, clock, fallback }: { source: SlideshowSource; clock: string; fallback: ReactNode }) {
+export function SleepSlideshow({ source, rev, clock, fallback }: { source: SlideshowSource; rev: string; clock: string; fallback: ReactNode }) {
   const [order, setOrder] = useState<string[] | null>(null);
   const [index, setIndex] = useState(0);
   const [shown, setShown] = useState<{ a: string | null; b: string | null; front: "a" | "b" }>({ a: null, b: null, front: "a" });
-  // The page re-renders every 30 s with fresh action references; keep the show running across that.
+  // A re-render passes fresh action references; keep the show running across that.
   const src = useRef(source);
   useEffect(() => {
     src.current = source;
   }, [source]);
 
+  const revAtStart = useRef(rev);
   useEffect(() => {
     let stop = false;
-    src.current
-      .ids({})
+    loadIds(src.current, revAtStart.current)
       .then((ids) => !stop && setOrder(shuffled(ids)))
       .catch(() => !stop && setOrder([]));
     return () => {
@@ -52,8 +80,7 @@ export function SleepSlideshow({ source, clock, fallback }: { source: SlideshowS
     if (!order || order.length === 0) return;
     let stop = false;
     const id = order[index % order.length];
-    src.current
-      .photo({ id })
+    loadPhoto(src.current, id)
       .then((url) => {
         if (stop || !url) return;
         const img = new Image();

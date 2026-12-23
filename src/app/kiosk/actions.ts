@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/core/kiosk/pulse";
 import { z } from "zod";
 import { kioskAction } from "@/core/actions/kiosk-action";
 import { syncGoogleCalendars } from "@/modules/calendar/api";
