@@ -20,6 +20,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ErrorNote, Modal, field, tap } from "./kit";
+import { isActive } from "./pulse";
 import { PrintSlipButton } from "./print-slip";
 import {
   addItem,
@@ -43,6 +44,7 @@ import {
   type ShoppingSection,
 } from "./shopping-board";
 import { shoppingSlip } from "./slips";
+import { HUB_CHANGED_EVENT } from "./use-hub-pulse";
 
 export type { ShoppingBoard };
 
@@ -77,8 +79,11 @@ const POLL_MS = 3_000;
 
 /**
  * The board on screen: changes show at once (optimistic), the server's answer
- * replaces them, and every 3 s the screen asks whether anything changed
- * elsewhere (one row read when nothing did).
+ * replaces them, and while someone is using the screen (touched in the last
+ * 2 minutes) it asks every 3 s whether anything changed elsewhere (one row
+ * read when nothing did). Left alone, it stops asking and relies on the hub
+ * check-ins (use-hub-pulse.ts), which announce changes with
+ * HUB_CHANGED_EVENT; the first touch asks at once.
  */
 function useShoppingBoard(initial: ShoppingBoard, sync: ShoppingActions["sync"]) {
   const [board, setBoard] = useState(initial);
@@ -110,17 +115,30 @@ function useShoppingBoard(initial: ShoppingBoard, sync: ShoppingActions["sync"])
   );
 
   useEffect(() => {
-    const tick = () => {
+    let lastTouch = Date.now();
+    const now = () => {
       if (document.visibilityState === "visible" && navigator.onLine) void pull();
     };
-    tick();
+    const tick = () => {
+      if (isActive(Date.now(), lastTouch)) now();
+    };
+    const touched = () => {
+      const wasIdle = !isActive(Date.now(), lastTouch);
+      lastTouch = Date.now();
+      if (wasIdle) now();
+    };
+    now();
     const t = setInterval(tick, POLL_MS);
-    document.addEventListener("visibilitychange", tick);
-    window.addEventListener("online", tick);
+    document.addEventListener("visibilitychange", now);
+    window.addEventListener("online", now);
+    window.addEventListener(HUB_CHANGED_EVENT, now);
+    window.addEventListener("pointerdown", touched, { capture: true });
     return () => {
       clearInterval(t);
-      document.removeEventListener("visibilitychange", tick);
-      window.removeEventListener("online", tick);
+      document.removeEventListener("visibilitychange", now);
+      window.removeEventListener("online", now);
+      window.removeEventListener(HUB_CHANGED_EVENT, now);
+      window.removeEventListener("pointerdown", touched, { capture: true });
     };
   }, [pull]);
 

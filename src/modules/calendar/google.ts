@@ -4,6 +4,7 @@ import { and, eq, gt, gte, lt, notInArray, notLike, or } from "drizzle-orm";
 import { db } from "@/core/db/client";
 import { googleTokenError } from "@/core/google/oauth";
 import { fetchErrorReason, outboundFetch, outboundPublicGet } from "@/core/net/outbound";
+import { markHubChanged } from "@/core/kiosk/pulse";
 import { getSetting, setSetting } from "@/core/settings/store";
 import { householdTimeZone, zonedMidnight, zonedParts } from "@/core/time/zoned";
 import {
@@ -59,6 +60,8 @@ export type GoogleSyncState = {
   message: string | null;
   /** Google ended the saved sign-in; a member must connect again in Settings. */
   needsReconnect?: boolean;
+  /** Hash of the mirrored events; when it changes the kitchen screen re-renders (core/kiosk/pulse.ts). */
+  fingerprint?: string;
 };
 
 /** Google refused the saved sign-in or service account key. The message is safe to show. */
@@ -320,6 +323,7 @@ async function runSync(now: Date): Promise<GoogleSyncState> {
   const sources = calendarSources();
   const failures: string[] = [];
   let needsReconnect = false;
+  const print = createHash("sha256");
 
   for (const source of sources) {
     try {
@@ -331,6 +335,7 @@ async function runSync(now: Date): Promise<GoogleSyncState> {
         .map(toStoredEvent)
         .filter((e): e is NonNullable<typeof e> => e !== null)
         .map((e) => (source.hideNotes ? { ...e, notes: null } : e));
+      print.update(source.key).update(JSON.stringify([...events].sort((a, b) => (a.googleEventId < b.googleEventId ? -1 : 1))));
       await db().transaction(async (tx) => {
         for (const e of events) {
           const row = { ...e, calendarKey: source.key, lastSyncedAt: now };
@@ -360,14 +365,19 @@ async function runSync(now: Date): Promise<GoogleSyncState> {
   const keys = sources.map((s) => s.key);
   if (keys.length) await db().delete(calendarGoogleEvents).where(notInArray(calendarGoogleEvents.calendarKey, keys));
 
+  const previous = await googleSyncState();
+  const fingerprint = print.digest("hex");
   const next: GoogleSyncState = {
     lastSyncAt: now.toISOString(),
+    fingerprint,
     ok: failures.length === 0,
     // One dead sign-in fails every calendar the same way; say it once.
     message: failures.length ? [...new Set(failures)].join("; ").slice(0, 300) : null,
     ...(needsReconnect ? { needsReconnect: true } : {}),
   };
   await setSetting(SYNC_STATE_KEY, next);
+  // Events (or the sync message the screen shows) changed: screens re-render on their next check.
+  if (previous.fingerprint !== fingerprint || previous.message !== next.message) await markHubChanged().catch(() => undefined);
   if (failures.length) console.error(`[calendar] Google sync: ${next.message}`);
   return next;
 }

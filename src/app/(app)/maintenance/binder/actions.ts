@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/core/kiosk/pulse";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { authedAction } from "@/core/actions/authed-action";

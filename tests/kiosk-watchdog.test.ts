@@ -11,6 +11,7 @@ import {
   UPDATE_MAX_WAIT_MS,
   type WatchdogState,
 } from "@/modules/family/ui/watchdog";
+import { IDLE_PULSE_MS } from "@/modules/family/ui/pulse";
 
 const T0 = 1_000_000_000;
 const base = (over: Partial<WatchdogState> = {}): WatchdogState => ({
@@ -30,6 +31,18 @@ describe("kiosk watchdog", () => {
 
   it("reloads when fresh renders stop arriving", () => {
     expect(decide(base(), T0 + STALL_MS + 1, 14)).toEqual({ action: "reload", reason: "stalled" });
+  });
+
+  it("allows a quiet page the whole gap between check-ins, then reloads", () => {
+    const quiet = base({ stallMs: IDLE_PULSE_MS + STALL_MS });
+    expect(decide(quiet, T0 + IDLE_PULSE_MS, 14)).toEqual({ action: "none" });
+    expect(decide(quiet, T0 + IDLE_PULSE_MS + STALL_MS + 1, 14)).toEqual({ action: "reload", reason: "stalled" });
+  });
+
+  it("reloads when a re-render it asked for never arrives, even while check-ins keep answering", () => {
+    const asked = base({ stallMs: IDLE_PULSE_MS + STALL_MS, awaitingRenderSince: T0, lastRenderAt: T0 + STALL_MS });
+    expect(decide(asked, T0 + STALL_MS, 14)).toEqual({ action: "none" });
+    expect(decide(asked, T0 + STALL_MS + 1, 14)).toEqual({ action: "reload", reason: "stalled" });
   });
 
   it("never reloads while offline, however long renders have stopped", () => {

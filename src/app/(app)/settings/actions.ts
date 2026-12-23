@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath } from "@/core/kiosk/pulse";
 import { authedAction } from "@/core/actions/authed-action";
 import { KEY_IDS, checkApiKeyShape, providerConfigured, removeApiKey, saveApiKey, testApiKey, type KeyTestResult } from "@/core/ai/keys";
 import { requireUser } from "@/core/auth/guard";

@@ -2,15 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { CURRENT_VERSION, applyUpdate, fetchLatestVersion, isNewer } from "@/components/pwa/app-version";
+import { CURRENT_VERSION, applyUpdate } from "@/components/pwa/app-version";
 import { isSlideshowQuietTime } from "../time";
+import type { HubPulse } from "./pulse";
 import { SleepSlideshow, type SlideshowSource } from "./sleep-slideshow";
+import { useHubPulse } from "./use-hub-pulse";
 import { useKioskWatchdog } from "./use-kiosk-watchdog";
 import { shouldApplyUpdate } from "./watchdog";
 
 /**
  * Kiosk frame: exactly one 100vh screen (no page scroll), live clock,
- * background refresh every 30 s so changes from a phone show up, and night
+ * check-ins (pulse.ts) that re-render only when something changed, so
+ * changes from a phone show up without re-sending the page, and night
  * mode. From 9:00 PM to 6:30 AM household time the screen dims (same light
  * theme, lower brightness, to cut glare in the kitchen; the app is light
  * only), and after 3 minutes without a touch it shows a dim drifting clock to avoid
@@ -33,14 +36,12 @@ import { shouldApplyUpdate } from "./watchdog";
  * and once a night, and refreshes the data when the connection comes back,
  * without ever looping while offline.
  *
- * Full reloads throw the browser out of full screen, so the background
- * refresh first checks /version.json: when the server can't be reached it
- * skips that round (Next.js would otherwise fall back to a full page load),
- * and when a new deploy is live it holds refreshes and loads the new build
- * once nobody has touched the screen for a minute (Next.js would otherwise
- * force that reload on the next refresh, mid-use).
+ * Full reloads throw the browser out of full screen, so a re-render happens
+ * only after a check-in reached the server (Next.js would otherwise fall
+ * back to a full page load), and when the check-in reports a new deploy the
+ * screen holds re-renders and loads the new build once nobody has touched
+ * it for a minute (Next.js would otherwise force that reload mid-use).
  */
-const REFRESH_MS = 30_000;
 const IDLE_MS = 3 * 60_000;
 /** Night mode dims the light theme rather than switching to a dark one. */
 const NIGHT_BRIGHTNESS = 0.5;
@@ -82,9 +83,14 @@ export function KioskShell({
   header,
   weather,
   slideshow,
+  pulse,
+  pulseData,
 }: {
   tz: string;
   renderedAt: number;
+  /** The two cheap indicators (app/kiosk/pulse-actions.ts) and the `data` this render was made with. */
+  pulse: (input: Record<string, never>) => Promise<HubPulse>;
+  pulseData: string;
   children: ReactNode;
   header: ReactNode;
   /** Shown next to the date. */
@@ -95,30 +101,36 @@ export function KioskShell({
   const router = useRouter();
   const lastTouch = useRef(0);
   const updateNoticedAt = useRef<number | null>(null);
-  const watchdog = useRef<{ keepAlive: () => void; reloadForUpdate: () => boolean } | null>(null);
-  /** One background refresh, unless the server is unreachable or a new deploy is waiting. */
-  const refreshData = useCallback(async () => {
-    if (CURRENT_VERSION === "dev") {
-      router.refresh();
-      return;
-    }
-    const latest = await fetchLatestVersion();
-    if (latest === null) return; // Unreachable: skip; the watchdog handles real outages.
-    if (!isNewer(latest)) {
-      updateNoticedAt.current = null;
-      router.refresh();
-      return;
-    }
-    // A new build is live. The server answers, so this is not a stall.
-    const now = Date.now();
-    updateNoticedAt.current ??= now;
-    watchdog.current?.keepAlive();
-    if (shouldApplyUpdate(updateNoticedAt.current, lastTouch.current, now) && watchdog.current?.reloadForUpdate()) void applyUpdate();
+  const watchdog = useRef<{ keepAlive: () => void; reloadForUpdate: () => boolean; expectRender: () => void } | null>(null);
+  /** Fresh data from the server, unless a new deploy is waiting to load (that reload brings fresh data anyway). */
+  const refreshData = useCallback(() => {
+    if (updateNoticedAt.current !== null) return;
+    watchdog.current?.expectRender();
+    router.refresh();
   }, [router]);
-  const { offline, keepAlive, reloadForUpdate } = useKioskWatchdog(renderedAt, tz, () => void refreshData());
+  const { offline, keepAlive, reloadForUpdate, expectRender, expectGap } = useKioskWatchdog(renderedAt, tz, refreshData);
   useEffect(() => {
-    watchdog.current = { keepAlive, reloadForUpdate };
-  }, [keepAlive, reloadForUpdate]);
+    watchdog.current = { keepAlive, reloadForUpdate, expectRender };
+  }, [keepAlive, reloadForUpdate, expectRender]);
+  // A refresh that cannot reach the server makes Next.js fall back to a full
+  // page load (which lands on the offline page), so check-ins pause while
+  // offline and the watchdog reloads once the connection is back.
+  const offlineRef = useRef(offline);
+  useEffect(() => {
+    offlineRef.current = offline;
+  }, [offline]);
+  useHubPulse(pulse, pulseData, CURRENT_VERSION, {
+    onChange: refreshData,
+    onAlive: keepAlive,
+    onGap: expectGap,
+    paused: () => offlineRef.current,
+    onNewBuild: () => {
+      // A new build is live. The server answers, so this is not a stall.
+      const now = Date.now();
+      updateNoticedAt.current ??= now;
+      if (shouldApplyUpdate(updateNoticedAt.current, lastTouch.current, now) && reloadForUpdate()) void applyUpdate();
+    },
+  });
   const [now, setNow] = useState(() => new Date());
   const [override, setOverride] = useState<{ night: boolean; scheduled: boolean } | null>(null);
   const [idle, setIdle] = useState(false);
@@ -144,14 +156,6 @@ export function KioskShell({
     const check = setInterval(() => setDimmed(Date.now() - lastTouch.current > screen.seconds * 1000), 1000);
     return () => clearInterval(check);
   }, [screen]);
-  // A refresh that cannot reach the server makes Next.js fall back to a full
-  // page load (which lands on the offline page), so skip refreshes while
-  // offline and let the watchdog reload once the connection is back.
-  const offlineRef = useRef(offline);
-  useEffect(() => {
-    offlineRef.current = offline;
-  }, [offline]);
-
   useEffect(() => {
     lastTouch.current = Date.now();
     const tick = setInterval(() => {
@@ -159,9 +163,6 @@ export function KioskShell({
       setNow(d);
       setIdle(Date.now() - lastTouch.current > IDLE_MS);
     }, 15_000);
-    const refresh = setInterval(() => {
-      if (document.visibilityState === "visible" && navigator.onLine && !offlineRef.current) void refreshData();
-    }, REFRESH_MS);
     const wake = () => {
       lastTouch.current = Date.now();
       setIdle(false);
@@ -172,11 +173,10 @@ export function KioskShell({
     window.addEventListener("hm:kiosk-activity", wake);
     return () => {
       clearInterval(tick);
-      clearInterval(refresh);
       window.removeEventListener("pointerdown", wake, { capture: true });
       window.removeEventListener("hm:kiosk-activity", wake);
     };
-  }, [refreshData]);
+  }, []);
 
   const scheduled = isNight(now, tz);
   // Auto: the clock decides; a manual override lasts until the schedule itself flips.
@@ -270,7 +270,7 @@ export function KioskShell({
       {timedOut && quiet ? (
         <NightClock time={time} now={now} />
       ) : timedOut && slideshow ? (
-        <SleepSlideshow source={slideshow} clock={time} fallback={<DimCover />} />
+        <SleepSlideshow source={slideshow} rev={pulseData} clock={time} fallback={<DimCover />} />
       ) : timedOut ? (
         <DimCover />
       ) : null}

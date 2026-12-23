@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_RELOADS, RELOAD_WINDOW_MS } from "./watchdog";
+import { MAX_RELOADS, RELOAD_WINDOW_MS, STALL_MS } from "./watchdog";
 import { decide, nextPingDelay, type WatchdogState } from "./watchdog";
 
 const CHECK_MS = 15_000;
@@ -56,7 +56,7 @@ export function useKioskWatchdog(
   renderedAt: number,
   tz: string,
   refresh: () => void,
-): { offline: boolean; keepAlive: () => void; reloadForUpdate: () => boolean } {
+): { offline: boolean; keepAlive: () => void; reloadForUpdate: () => boolean; expectRender: () => void; expectGap: (ms: number) => void } {
   const [offline, setOffline] = useState(false);
   const state = useRef<WatchdogState | null>(null);
   const nextPingAt = useRef(0);
@@ -67,6 +67,18 @@ export function useKioskWatchdog(
 
   const keepAlive = useCallback(() => {
     if (state.current) state.current.lastRenderAt = Date.now();
+  }, []);
+
+  /** A re-render was asked for: it must arrive within STALL_MS. */
+  const expectRender = useCallback(() => {
+    if (state.current) state.current.awaitingRenderSince ??= Date.now();
+  }, []);
+
+  /** The next check-in is `ms` away: silence until then plus STALL_MS is normal. */
+  const stallWindow = useRef(STALL_MS);
+  const expectGap = useCallback((ms: number) => {
+    stallWindow.current = ms + STALL_MS;
+    if (state.current) state.current.stallMs = stallWindow.current;
   }, []);
 
   const reloadForUpdate = useCallback(() => {
@@ -80,14 +92,17 @@ export function useKioskWatchdog(
     return true;
   }, []);
 
-  // A new server render: the page is alive.
+  // A new server render: the page is alive, and any re-render asked for has arrived.
   useEffect(() => {
-    if (state.current) state.current.lastRenderAt = Date.now();
+    if (state.current) {
+      state.current.lastRenderAt = Date.now();
+      state.current.awaitingRenderSince = null;
+    }
   }, [renderedAt]);
 
   useEffect(() => {
     const now = Date.now();
-    state.current = { lastRenderAt: now, online: true, offlineSince: null, failedPings: 0, reloads: loadReloads(), loadedAt: now };
+    state.current = { lastRenderAt: now, online: true, offlineSince: null, failedPings: 0, reloads: loadReloads(), loadedAt: now, awaitingRenderSince: null, stallMs: stallWindow.current };
     let stopped = false;
     let reloading = false;
 
@@ -114,6 +129,7 @@ export function useKioskWatchdog(
       // The page only refreshes while on screen; a sleeping display is not a stall.
       if (document.visibilityState !== "visible") {
         s.lastRenderAt = t;
+        s.awaitingRenderSince = null;
         return;
       }
 
@@ -139,6 +155,7 @@ export function useKioskWatchdog(
         // Back online: new data, same page (full screen survives).
         s.offlineSince = null;
         s.lastRenderAt = Date.now();
+        s.awaitingRenderSince = Date.now();
         console.warn("[kiosk] back online: refreshing");
         refreshRef.current();
         return;
@@ -179,5 +196,5 @@ export function useKioskWatchdog(
     };
   }, [tz]);
 
-  return { offline, keepAlive, reloadForUpdate };
+  return { offline, keepAlive, reloadForUpdate, expectRender, expectGap };
 }

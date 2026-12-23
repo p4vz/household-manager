@@ -484,9 +484,30 @@ same lists plus setup. Both are thin pages over module APIs:
 - **Calendar** owns the Google sync (`calendar/google.ts`) and
   `kioskCalendar()`, which merges Google events with household entries
   (trips, events typed by hand; never finance reminders).
-- **Live updates** without new HTTP routes: the kiosk calls
-  `router.refresh()` every 30 s while visible, and every action except
-  shopping (see above) revalidates `/kiosk` and `/family`.
+- **Live updates** without new HTTP routes, through two cheap indicators
+  (2026-12-22; `core/kiosk/pulse.ts`, `hubPulseAction` in
+  `app/kiosk/pulse-actions.ts`): `data` (a token in core_settings
+  `kiosk.revision` plus the shopping revision) and `build` (the deployed
+  version). Every server action that revalidates a hub page (`/kiosk`,
+  `/family`, `/calendar`, `/maintenance`, `/trips`) imports `revalidatePath`
+  from `core/kiosk/pulse.ts`, which also replaces the token; so do assistant
+  changesets, the family-hub cron (returns tidied or found in mail) and a
+  Google sync whose events changed (`fingerprint` in the sync state). The
+  kiosk and the phone pages (`LiveRefresh`) check in every 15 s while being
+  used (touched in the last 2 min), every 15 min when left alone, and at once
+  on the first touch, on coming back on screen and on reconnecting
+  (`ui/pulse.ts`, `ui/use-hub-pulse.ts`); they re-render only when `data`
+  moved, or after an hour regardless. A check-in reads one device row and two
+  one-row values and never renders the page, and a screen left alone sends
+  nothing for 15 minutes, so the server can sleep. Check-ins also keep the
+  Google mirror at most 10 minutes old. The shopping board polls every 3 s
+  only while its screen is being used, and pulls when a check-in announces
+  a change (`hm:hub-changed`).
+- **On the screen itself** (`ui/screen-store.ts`, IndexedDB `hm-kitchen`):
+  the sleep slideshow's photo list (kept with the `data` token it was read
+  with) and each photo, downloaded once instead of every 12 s. Wiped by
+  `ForgetScreenData` on the pairing page and the unpaired screen, and when
+  the screen leaves kitchen mode.
 - **Printing** (`src/lib/thermal/`): `receipt.ts` lays out 32-column text
   and encodes ESC/POS (bold, centre, double size, divider, `[ ]`
   checkboxes, feed and cut); `thermalPrinter.ts` writes it over Web

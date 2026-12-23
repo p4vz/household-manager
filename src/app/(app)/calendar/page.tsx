@@ -5,6 +5,8 @@ import { KIOSK_DAYS_AHEAD, kioskCalendar, monthGridStart, syncGoogleCalendarsIfS
 import { CalendarPanel } from "@/modules/family/ui/calendar-panel";
 import { householdToday } from "@/modules/family/ui/dates";
 import { LiveRefresh } from "@/modules/family/ui/live-refresh";
+import { currentPulseData } from "../../kiosk/pulse";
+import { hubPulseAction } from "../../kiosk/pulse-actions";
 import { syncCalendarAction } from "../../kiosk/actions";
 import { addEventPhotoAction, createEventAction, eventPhotosAction, updateEventAction } from "../../kiosk/calendar-actions";
 import { deleteEventAction, removeEventPhotoAction } from "../family/actions";
@@ -22,6 +24,7 @@ export default async function CalendarPage() {
   const now = new Date();
   const tz = householdTimeZone();
   const today = householdToday(now);
+  const pulseData = await currentPulseData();
   const calendar = await kioskCalendar(KIOSK_DAYS_AHEAD, now, { from: monthGridStart(today) });
   after(() => syncGoogleCalendarsIfStale(90_000).then(() => undefined, () => undefined));
   const syncedLabel = calendar.sync.lastSyncAt
@@ -48,7 +51,7 @@ export default async function CalendarPage() {
           photos: { list: eventPhotosAction, add: addEventPhotoAction, remove: removeEventPhotoAction },
         }}
       />
-      <LiveRefresh />
+      <LiveRefresh pulse={hubPulseAction} pulseData={pulseData} />
     </section>
   );
 }

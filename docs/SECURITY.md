@@ -156,6 +156,13 @@ account. Pavel chose a paired device token (2026-11-23):
   holding the database, so the protection is online: only a paired screen
   can try one. `startAdultMode()` (`core/kiosk/adult.ts`) is separate from
   the PIN check so a fingerprint or face passkey can replace the PIN later.
+- **Kept on the screen.** The paired kitchen screen keeps the sleep
+  slideshow's photos and their list in its own browser storage (IndexedDB
+  `hm-kitchen`, `ui/screen-store.ts`), so it downloads each photo once
+  (2026-12-22, Pavel). Nothing else is stored there: no finance, trips or
+  account data, and the service worker still caches no pages or data. The
+  store is wiped when the screen leaves kitchen mode and whenever the
+  pairing page or the "unpaired" page opens on that browser.
 - **Never on the kiosk, even in adult mode.** Finance, trips, settings,
   the full Ask Claude and the assistant (MCP) are member-only `authedAction`s and
   pages (the kitchen screen's own Ask Claude, below, is limited to its modules); the proxy keeps the screen off them. Deleting anything else
@@ -216,13 +223,15 @@ its "reload on reconnect" off, the watchdog handles that). In either the
 
 `useKioskWatchdog()` keeps it alive unattended (rules in
 `src/modules/family/ui/watchdog.ts`), avoiding full reloads where it can:
-it reloads when fresh renders stop for 3 minutes while the server still
-answers and once a night at 3 AM; when the connection comes back it only
-refreshes the data. The 30-second background refresh first reads
-`/version.json`: if that fails it skips the round (Next.js would turn a
-failed refresh into a full page load), and when a new deploy is live it
-holds refreshes and loads the new build after a minute without a touch
-(10 minutes at most), instead of letting Next.js reload mid-use. While
+it reloads when a re-render it asked for hasn't arrived within 3 minutes,
+or when no sign of life (a render or a check-in that reached the server)
+has come for the gap between check-ins plus 3 minutes, while the server
+still answers, and once a night at 3 AM; when the connection comes back it
+only refreshes the data. Re-renders happen only after a check-in reached the
+server (Next.js would turn a failed refresh into a full page load), and when
+a check-in reports a new deploy the screen holds re-renders and loads the new
+build once it has gone a minute without a touch (checked at the next
+check-in), instead of letting Next.js reload mid-use. While
 offline it never reloads; it pings a static file with backoff (15 s up to
 5 min) and shows "Offline, reconnecting". At most 3 reloads per 15
 minutes. If the page is
