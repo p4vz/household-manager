@@ -56,6 +56,13 @@ describe("LLM sanitization", () => {
   });
 });
 
+describe("people paid by Zelle or Venmo", () => {
+  it("are not named to an AI", () => {
+    expect(scrubText("Zelle To Doe Sam")).toBe("Zelle To a person");
+    expect(scrubText("Transfer to Venmo")).toBe("Transfer to Venmo");
+  });
+});
+
 describe("household names (Pavel, 2026-11-25)", () => {
   it("keeps first names and nicknames, removes surnames and so full names", async () => {
     const { householdNicknames } = await import("@/core/ai/sanitize");

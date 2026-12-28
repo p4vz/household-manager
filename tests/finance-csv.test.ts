@@ -142,6 +142,16 @@ describe("Simplifi CSV export variants", () => {
   });
 });
 
+describe("CSV from a card's own site", () => {
+  const amex = (body: string) => parseSimplifiCsv(`Date,Description,Amount\n${body}`).rows.map((r) => r.amount);
+  it("turns positive purchases into money out", () => {
+    expect(amex("12/01/2026,CAFE,12.50\n12/02/2026,GROCER,80.00\n12/03/2026,SHOES,60\n12/04/2026,ONLINE PAYMENT - THANK YOU,-152.50\n")).toEqual([-12.5, -80, -60, 152.5]);
+  });
+  it("leaves a file with purchases already negative alone", () => {
+    expect(amex("12/01/2026,CAFE,-12.50\n12/02/2026,GROCER,-80\n12/03/2026,SHOES,-60\n12/04/2026,AUTOPAY PAYMENT,152.50\n")).toEqual([-12.5, -80, -60, 152.5]);
+  });
+});
+
 describe("merchant cleanup", () => {
   it("strips processor prefixes and store numbers", () => {
     expect(normalizeMerchant("SQ *BLUE BOTTLE COFFEE")).toBe("Blue Bottle Coffee");

@@ -1,19 +1,20 @@
 import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/utils";
 import { requireUserOrRedirect } from "@/core/auth/guard";
-import { OWNER_LABELS, listRecentTransactions, viewerFromLabel, visibleAccountImages, visibleAccountLast4 } from "@/modules/finance/api";
+import { OWNER_LABELS, countsPeoplePayments, listRecentTransactions, viewerFromLabel, visibleAccountImages, visibleAccountLast4 } from "@/modules/finance/api";
 import { CardThumb, CardThumbsProvider } from "@/modules/finance/ui/card-thumbs";
-import { categorizeWithAiAction, setMerchantCategoryAction } from "../actions";
+import { categorizeWithAiAction, peoplePaymentsAction, setMerchantCategoryAction } from "../actions";
 
 /** Shown next to automatic categories; hover for why. */
 const SOURCE_LABEL: Partial<Record<string, string>> = { history: "from history", ai: "Claude" };
 
 export default async function TransactionsPage() {
   const viewer = viewerFromLabel((await requireUserOrRedirect()).owner);
-  const [rows, images, last4] = await Promise.all([
+  const [rows, images, last4, countsPeople] = await Promise.all([
     listRecentTransactions(viewer, 300),
     visibleAccountImages(viewer),
     visibleAccountLast4(viewer),
+    countsPeoplePayments(),
   ]);
   const uncategorized = rows.filter((r) => !r.category && !r.isTransfer).length;
   const categories = [...new Set(rows.map((r) => r.category).filter(Boolean))].sort() as string[];
@@ -27,6 +28,15 @@ export default async function TransactionsPage() {
           </form>
         ) : null}
       </div>
+      <form action={peoplePaymentsAction} className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+        <input type="hidden" name="on" value={countsPeople ? "no" : "yes"} />
+        <span>
+          {countsPeople
+            ? "Zelle and Venmo payments to other people count as spending."
+            : "Zelle and Venmo payments to other people are treated as transfers, not spending."}
+        </span>
+        <button className="underline">{countsPeople ? "Treat them as transfers" : "Count them as spending"}</button>
+      </form>
       <datalist id="categories">
         {categories.map((c) => <option key={c} value={c} />)}
       </datalist>

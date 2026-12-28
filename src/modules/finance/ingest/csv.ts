@@ -366,7 +366,23 @@ export function parseSimplifiCsv(text: string): ParsedCsv {
       pending: state === "pending",
     });
   }
+  if (col.account < 0 && col.amount >= 0 && chargesArePositive(rows)) {
+    for (const r of rows) r.amount = -r.amount || 0;
+  }
   return { rows, skipped, columns, headerLine: headerIdx + 1 };
+}
+
+/**
+ * A file downloaded from a card's own site (American Express) covers one
+ * account, so it has no account column, and lists purchases as positive and
+ * payments as negative: the opposite of Simplifi and the bank sync.
+ */
+function chargesArePositive(rows: CsvRow[]): boolean {
+  const payment = (r: CsvRow) => /\b(payment|pymt|autopay|thank you)\b/i.test(r.description);
+  const share = (list: CsvRow[]) => list.filter((r) => r.amount > 0).length / list.length;
+  const payments = rows.filter(payment);
+  const others = rows.filter((r) => !payment(r));
+  return others.length >= 3 && share(others) >= 0.8 && (payments.length === 0 || share(payments) < 0.5);
 }
 
 export type SkipSummary = {

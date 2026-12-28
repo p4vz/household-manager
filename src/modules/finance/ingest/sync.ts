@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { bus } from "@/core/bus";
 import { db } from "@/core/db/client";
 import { householdTimeZone as tz, zonedParts } from "@/core/time/zoned";
@@ -10,6 +10,7 @@ import { cleanUpDuplicates } from "./duplicates";
 import { pairCopies } from "./duplicates-core";
 import type { Viewer } from "../access";
 import { getAccessUrl, newAccountOwner } from "./credentials";
+import { applyPeoplePayments } from "./people-payments";
 import { guessAccountKind, kindsCompatible } from "./account-kind";
 import { refreshGuessedKinds } from "./kinds";
 import { isCardPaymentReceived, looksLikeTransfer, normalizeMerchant } from "./merchant";
@@ -21,6 +22,8 @@ import { fetchAccounts, type SimplefinAccountSet } from "./simplefin";
 const INITIAL_LOOKBACK_DAYS = 89;
 const OVERLAP_DAYS = 5;
 const DAY = 24 * 60 * 60 * 1000;
+/** Banks settle or drop a pending charge within about a week. */
+const STUCK_PENDING_DAYS = 7;
 
 export type SyncResult =
   | { status: "skipped"; reason: string }
@@ -88,7 +91,8 @@ export async function syncSimplefin(opts: {
     const appliedAt = new Date();
     const owner = await newAccountOwner();
     await flagReconnected(data, start);
-    let inserted = await applyAccountSet(data, owner);
+    let inserted = await applyAccountSet(data, owner, start);
+    await flagStuckPending(now);
     const messages = [...data.errors];
     if (start === fullStart) {
       await markHistoryFetched(data, now);
@@ -96,7 +100,7 @@ export async function syncSimplefin(opts: {
       try {
         const history = await fetchMissingHistory(data, (ids) => fetcher(accessUrl, fullStart, now, ids));
         if (history) {
-          inserted += await applyAccountSet(history, owner);
+          inserted += await applyAccountSet(history, owner, fullStart);
           await markHistoryFetched(history, now);
         }
       } catch (err) {
@@ -110,6 +114,7 @@ export async function syncSimplefin(opts: {
     await cleanUpDuplicates({ now, since: appliedAt }).catch((err) =>
       console.error(`[finance] duplicate check failed: ${err instanceof Error ? err.message : err}`),
     );
+    await applyPeoplePayments();
     // From history only (no AI here): amount, account, memo, recurrence and
     // past categories. The scheduled run asks Claude about what is left.
     await categorizeTransactions({ ai: false, now }).catch((err) =>
@@ -145,6 +150,37 @@ async function flagReconnected(data: SimplefinAccountSet, start: Date) {
     if (acct["balance-date"] * 1000 <= known.balanceDate.getTime()) continue; // still down
     await db().update(financeAccounts).set({ historyFetchedAt: null }).where(eq(financeAccounts.id, known.id));
   }
+}
+
+/**
+ * A charge still pending after a week settled without this app noticing:
+ * read the account's full history, which has the posted charge if there is
+ * one and clears the pending copy.
+ */
+async function flagStuckPending(now: Date) {
+  const oldest = new Date(now.getTime() - INITIAL_LOOKBACK_DAYS * DAY).toISOString().slice(0, 10);
+  const stuck = new Date(now.getTime() - STUCK_PENDING_DAYS * DAY).toISOString().slice(0, 10);
+  const rows = await db()
+    .selectDistinct({ id: financeTransactions.accountId })
+    .from(financeTransactions)
+    .where(
+      and(
+        eq(financeTransactions.source, "simplefin"),
+        eq(financeTransactions.pending, true),
+        gte(financeTransactions.postedDate, oldest),
+        lt(financeTransactions.postedDate, stuck),
+      ),
+    );
+  if (rows.length === 0) return;
+  await db()
+    .update(financeAccounts)
+    .set({ historyFetchedAt: null })
+    .where(
+      inArray(
+        financeAccounts.id,
+        rows.map((x) => x.id),
+      ),
+    );
 }
 
 /** One extra request, only for the accounts in this answer whose full history was never read. */
@@ -220,7 +256,8 @@ async function adoptExistingAccount(simplefinId: string, last4: string | null, n
     .where(eq(financeAccounts.id, same[0].id));
 }
 
-export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer | "joint" = "joint"): Promise<number> {
+/** `windowStart`: the start-date asked for, so pending rows the bank no longer reports can be told apart from older ones. */
+export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer | "joint" = "joint", windowStart?: Date): Promise<number> {
   let inserted = 0;
   for (const acct of data.accounts) {
     const last4 = extractLast4(acct.name);
@@ -310,6 +347,8 @@ export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer |
     // Banks often re-issue a pending transaction under a new id once it
     // posts. Pending rows in this window that SimpleFIN no longer reports
     // are stale and would otherwise double-count.
+    const asked = windowStart?.toISOString().slice(0, 10);
+    const from = asked && asked < earliest ? asked : earliest;
     await db()
       .delete(financeTransactions)
       .where(
@@ -317,7 +356,7 @@ export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer |
           eq(financeTransactions.accountId, account.id),
           eq(financeTransactions.source, "simplefin"),
           eq(financeTransactions.pending, true),
-          gte(financeTransactions.postedDate, earliest),
+          gte(financeTransactions.postedDate, from),
           notInArray(
             financeTransactions.externalId,
             rows.map((r) => r.externalId),

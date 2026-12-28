@@ -19,6 +19,7 @@ import {
   removeBudget,
   saveBudgetOptions,
   setBudget,
+  setCountsPeoplePayments,
   setMerchantCategory,
   updateAccount,
   acceptCatalogChange,
@@ -411,6 +412,12 @@ export async function saveCatalogTermsAction(_prev: CatalogState, form: FormData
   revalidatePath("/finance/rewards/catalog");
   revalidatePath("/finance/rewards");
   return { ok: true, message: "Saved" };
+}
+
+const peoplePayments = authedAction(z.object({ on: z.boolean() }), ({ on }) => setCountsPeoplePayments(on));
+export async function peoplePaymentsAction(form: FormData) {
+  await peoplePayments({ on: form.get("on") === "yes" });
+  revalidatePath("/finance", "layout");
 }
 
 const notACopy = authedAction(z.object({ accountId: z.uuid() }), ({ accountId }, user) => dismissMirror(as(user), accountId));

@@ -128,6 +128,7 @@ export async function runScheduledSync(now = new Date()) {
 
 
 export { categorizeUncategorized, setMerchantCategory };
+export { countsPeoplePayments, setCountsPeoplePayments } from "./ingest/people-payments";
 
 export async function syncStatus() {
   const connection = await connectionInfo();

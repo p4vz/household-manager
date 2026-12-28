@@ -157,14 +157,18 @@ function snapshot(row: typeof t.$inferSelect): TxnSnapshot {
 /** Records new possible double charges (never removes anything). Returns how many were added. */
 async function flagDoubleCharges(from: string): Promise<number> {
   const accounts = await db().select({ id: financeAccounts.id }).from(financeAccounts).where(eq(financeAccounts.active, true));
+  // A charge already in a pair stays in that one, so a pair a person has
+  // settled never comes back, whichever way round the two are read.
+  const known = await db().select({ a: financeDoubleCharges.firstId, b: financeDoubleCharges.secondId }).from(financeDoubleCharges);
+  const paired = new Set(known.flatMap((p) => [p.a, p.b]));
   let added = 0;
   for (const a of accounts) {
     const rows = await db()
       .select({ id: t.id, date: t.postedDate, amount: t.amount, merchant: t.merchant })
       .from(t)
       .where(and(eq(t.accountId, a.id), gte(t.postedDate, from), eq(t.pending, false), eq(t.isTransfer, false)))
-      .orderBy(asc(t.postedDate), asc(t.createdAt));
-    const pairs = findDoubleCharges(rows);
+      .orderBy(asc(t.postedDate), asc(t.createdAt), asc(t.id));
+    const pairs = findDoubleCharges(rows.filter((r) => !paired.has(r.id)));
     if (!pairs.length) continue;
     const result = await db()
       .insert(financeDoubleCharges)

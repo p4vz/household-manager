@@ -260,6 +260,13 @@
       "when": 1798476749620,
       "tag": "0036_account_history_fetched",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798490189147,
+      "tag": "0037_double_charge_pairs_once",
+      "breakpoints": true
     }
   ]
 }
