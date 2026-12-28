@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { and, asc, count, eq, ne } from "drizzle-orm";
+import { and, asc, count, eq, ne, sql } from "drizzle-orm";
 import type { OwnerLabel } from "@/core/auth/allowlist";
 import { db } from "@/core/db/client";
 import { sniffImageType } from "@/core/files/sniff-image";
@@ -67,6 +67,13 @@ type Pick = {
   /** Add mode: picked photos that were already in the slideshow. */
   already?: number;
 };
+
+/**
+ * created_at is the slideshow's order, so each new photo gets one strictly
+ * after the last: two in the same instant would otherwise tie and sort by id.
+ */
+const nextCreatedAt = () =>
+  sql`greatest(clock_timestamp(), (select max("created_at") from "family_slideshow_photos") + interval '1 microsecond')`;
 
 /** Photos uploaded from a device share this batch (never a pick's batch). */
 const UPLOAD_BATCH = "00000000-0000-4000-8000-0000000000ad";
@@ -296,7 +303,7 @@ export async function slideshowStep(now = new Date()): Promise<StepResult> {
     const mimeType = sniffImageType(bytes)!;
     await db()
       .insert(familySlideshowPhotos)
-      .values({ batch: pick.batch, sourceId: item.id, mimeType, ...sealBytes(bytes), bytes: bytes.length })
+      .values({ batch: pick.batch, sourceId: item.id, mimeType, ...sealBytes(bytes), bytes: bytes.length, createdAt: nextCreatedAt() })
       .onConflictDoNothing();
   }
   pick.queue = pick.queue.slice(batch.length);
@@ -403,7 +410,7 @@ export async function addSlideshowUpload(bytes: Buffer, opts: { replaceId?: stri
   if ((await livePhotoCount(pick?.batch)) >= MAX_SLIDESHOW_PHOTOS) {
     throw new SlideshowError(`The slideshow is full (${MAX_SLIDESHOW_PHOTOS} photos). Remove some first.`);
   }
-  const [row] = await db().insert(familySlideshowPhotos).values(values).returning({ id: familySlideshowPhotos.id });
+  const [row] = await db().insert(familySlideshowPhotos).values({ ...values, createdAt: nextCreatedAt() }).returning({ id: familySlideshowPhotos.id });
   return row.id;
 }
 
