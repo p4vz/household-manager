@@ -77,6 +77,43 @@ describe("finance review: reconcile", () => {
     expect(r.coverage.some((c) => c.accountId === joint && /Balance last updated 2026-11-01/.test(c.text))).toBe(true);
   });
 
+  it("says which bank, last 4, owner and recent activity each account has", async () => {
+    await db.update(financeAccounts).set({ institution: "Chase", last4: "1234" }).where(eq(financeAccounts.id, linked));
+    const f = await finance.accountFacts("user1");
+    expect(Object.keys(f)).not.toContain(hers);
+    expect(f[linked]).toMatchObject({ bank: "Chase", last4: "1234", ownerLabel: "Pavel", kindLabel: "Credit card", linked: true, count: 2, copy: null });
+    expect(f[linked].recent).toEqual([
+      { date: "2026-10-05", merchant: "Cafe", amount: -12 },
+      { date: "2026-09-03", merchant: "Shell", amount: -42.5 },
+    ]);
+    expect(f[imported]).toMatchObject({ bank: null, last4: null, linked: false, count: 3, first: "2026-06-10", last: "2026-10-04" });
+  });
+
+  it("points out a card the bank reports twice, and suggests the business type", async () => {
+    const card = { bankName: "WELLS FARGO SIGNIFY BUSINESS CASH CARD", institution: "Wells Fargo", owner: "joint" as const, kind: "credit" as const, balanceDate: NOW };
+    const [main] = await db.insert(financeAccounts).values({ ...card, simplefinId: "WF-1", last4: "1111" }).returning();
+    const [copy] = await db.insert(financeAccounts).values({ ...card, simplefinId: "WF-2", last4: "2222" }).returning();
+
+    // Same name only: said, but not claimed to be the same card.
+    let f = await finance.accountFacts("user1");
+    expect(f[copy.id]).toMatchObject({ copy: null, sameName: [{ last4: "1111" }] });
+
+    await db.update(financeAccounts).set({ mirrorOfId: main.id }).where(eq(financeAccounts.id, copy.id));
+    f = await finance.accountFacts("user1");
+    expect(f[copy.id]).toMatchObject({ copy: { of: { last4: "1111" } }, copies: [], sameName: [] });
+    expect(f[main.id]).toMatchObject({ copy: null, copies: [{ last4: "2222" }], sameName: [] });
+
+    const names = (await finance.reconcileReport("user1", NOW)).names;
+    expect(names.find((x) => x.accountId === main.id)).toMatchObject({ kind: "credit", suggestedKind: "business_credit" });
+
+    // The last 4 stay on the page: the change log never carries them.
+    const { summary } = await finance.renameAccountForReview("user1", copy.id, "Signify copy", "business_credit");
+    expect(summary).not.toMatch(/1111|2222/);
+    // A type a person saved doesn't come back as a suggestion.
+    await finance.renameAccountForReview("user1", main.id, "Signify Business", "credit");
+    expect((await finance.reconcileReport("user1", NOW)).names.find((x) => x.accountId === main.id)).toBeUndefined();
+  });
+
   it("never offers a bank account's import a credit card to merge into", async () => {
     const [wf] = await db
       .insert(financeAccounts)

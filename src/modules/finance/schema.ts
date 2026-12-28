@@ -38,6 +38,8 @@ export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 /** Kinds that earn card rewards (personal and business credit cards). */
 export const CARD_KINDS: AccountKind[] = ["credit", "business_credit"];
 
+export const OWNER_LABELS: Record<Owner, string> = { user1: "Pavel", user2: "Raisa", joint: "Joint" };
+
 export const ACCOUNT_KIND_LABELS: Record<AccountKind, string> = {
   credit: "Credit card",
   business_credit: "Business credit card",

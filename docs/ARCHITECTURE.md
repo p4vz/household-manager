@@ -363,7 +363,10 @@ data. Page: `/assistant`, history at `/assistant/history`.
    can be merged (rows the bank feed already has, same amount within 3
    days, are dropped); CSV/bank duplicates on one account; tidier nicknames
    and account types; stale balances, gaps between the import and bank
-   sync, empty months, quiet unlinked accounts.
+   sync, empty months, quiet unlinked accounts. Each row shows what the app
+   knows about the account (`review/account-facts.ts`: bank, last 4, owner,
+   type, balance, latest transactions, and whether the bank reports it
+   twice). Those facts include the last 4, so they are for the page only.
 2. **Categories** (`finance/review/taxonomy.ts`, `categories.ts`): one
    category set (parents = `DEFAULT_CATEGORIES`, with subcategories). Mint
    and Simplifi names map through a built-in alias list; Claude suggests the
