@@ -1,11 +1,13 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { bus } from "@/core/bus";
 import { db } from "@/core/db/client";
 import { householdTimeZone as tz, zonedParts } from "@/core/time/zoned";
 import { financeAccounts, financeBalanceSnapshots, financeSyncRuns, financeTransactions } from "../schema";
 import { categorizeTransactions } from "../categorize/run";
+import { carryOver } from "./carry-over";
 import { cleanUpDuplicates } from "./duplicates";
+import { pairCopies } from "./duplicates-core";
 import type { Viewer } from "../access";
 import { getAccessUrl, newAccountOwner } from "./credentials";
 import { guessAccountKind, kindsCompatible } from "./account-kind";
@@ -34,7 +36,8 @@ const MIN_INTERVAL: Record<"cron" | "setup" | "manual", number> = {
 
 /**
  * Pull accounts + transactions from SimpleFIN and upsert them. One HTTP
- * request per run. Scheduled runs are at least MIN_SYNC_INTERVAL_MS apart,
+ * request per run, plus one more when an account still needs its full
+ * history (see fetchMissingHistory). Scheduled runs are at least MIN_SYNC_INTERVAL_MS apart,
  * "Sync now" at least MIN_MANUAL_SYNC_INTERVAL_MS after the last run.
  */
 export async function syncSimplefin(opts: {
@@ -70,9 +73,9 @@ export async function syncSimplefin(opts: {
     .where(eq(financeSyncRuns.status, "ok"))
     .orderBy(desc(financeSyncRuns.startedAt))
     .limit(1);
-  const start = lastOk
-    ? new Date(lastOk.startedAt.getTime() - OVERLAP_DAYS * DAY)
-    : new Date(now.getTime() - INITIAL_LOOKBACK_DAYS * DAY);
+  const fullStart = new Date(now.getTime() - INITIAL_LOOKBACK_DAYS * DAY);
+  const recentStart = lastOk ? new Date(lastOk.startedAt.getTime() - OVERLAP_DAYS * DAY) : fullStart;
+  const start = recentStart > fullStart ? recentStart : fullStart;
 
   const [run] = await db()
     .insert(financeSyncRuns)
@@ -80,9 +83,28 @@ export async function syncSimplefin(opts: {
     .returning();
 
   try {
-    const data = await (opts.fetcher ?? fetchAccounts)(accessUrl, start, now);
+    const fetcher = opts.fetcher ?? fetchAccounts;
+    const data = await fetcher(accessUrl, start, now);
     const appliedAt = new Date();
-    const inserted = await applyAccountSet(data, await newAccountOwner());
+    const owner = await newAccountOwner();
+    await flagReconnected(data, start);
+    let inserted = await applyAccountSet(data, owner);
+    const messages = [...data.errors];
+    if (start === fullStart) {
+      await markHistoryFetched(data, now);
+    } else {
+      try {
+        const history = await fetchMissingHistory(data, (ids) => fetcher(accessUrl, fullStart, now, ids));
+        if (history) {
+          inserted += await applyAccountSet(history, owner);
+          await markHistoryFetched(history, now);
+        }
+      } catch (err) {
+        // The recent transactions are in; the accounts stay flagged, so the next sync tries again.
+        console.error(`[finance] history fetch failed: ${err instanceof Error ? err.message : err}`);
+        messages.push("Couldn't load older transactions for a newly connected account. The next sync will try again.");
+      }
+    }
     // One card reported as two accounts keeps each charge once; possible
     // real double charges are flagged for a person, never removed.
     await cleanUpDuplicates({ now, since: appliedAt }).catch((err) =>
@@ -95,10 +117,10 @@ export async function syncSimplefin(opts: {
     );
     await db()
       .update(financeSyncRuns)
-      .set({ status: "ok", finishedAt: new Date(), inserted, messages: data.errors })
+      .set({ status: "ok", finishedAt: new Date(), inserted, messages })
       .where(eq(financeSyncRuns.id, run.id));
     await bus.publish("finance", "finance.transactionsSynced", { source: "simplefin", inserted });
-    return { status: "ok", inserted, accounts: data.accounts.length, messages: data.errors };
+    return { status: "ok", inserted, accounts: data.accounts.length, messages };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     await db()
@@ -107,6 +129,50 @@ export async function syncSimplefin(opts: {
       .where(eq(financeSyncRuns.id, run.id));
     return { status: "error", error };
   }
+}
+
+/**
+ * A bank whose connection was down for longer than this sync looks back
+ * would come back with a hole in its transactions: ask for its full history.
+ */
+async function flagReconnected(data: SimplefinAccountSet, start: Date) {
+  for (const acct of data.accounts) {
+    const [known] = await db()
+      .select({ id: financeAccounts.id, balanceDate: financeAccounts.balanceDate })
+      .from(financeAccounts)
+      .where(and(eq(financeAccounts.simplefinId, acct.id), isNotNull(financeAccounts.historyFetchedAt)));
+    if (!known?.balanceDate || known.balanceDate >= start) continue;
+    if (acct["balance-date"] * 1000 <= known.balanceDate.getTime()) continue; // still down
+    await db().update(financeAccounts).set({ historyFetchedAt: null }).where(eq(financeAccounts.id, known.id));
+  }
+}
+
+/** One extra request, only for the accounts in this answer whose full history was never read. */
+async function fetchMissingHistory(data: SimplefinAccountSet, fetchIds: (ids: string[]) => Promise<SimplefinAccountSet>) {
+  if (data.accounts.length === 0) return null;
+  const rows = await db()
+    .select({ simplefinId: financeAccounts.simplefinId })
+    .from(financeAccounts)
+    .where(
+      and(
+        inArray(
+          financeAccounts.simplefinId,
+          data.accounts.map((a) => a.id),
+        ),
+        isNull(financeAccounts.historyFetchedAt),
+      ),
+    );
+  const ids = rows.flatMap((r) => (r.simplefinId ? [r.simplefinId] : []));
+  if (ids.length === 0) return null;
+  const set = await fetchIds(ids);
+  // Never touch other accounts here, even if the bridge ignores the filter.
+  return { ...set, accounts: set.accounts.filter((a) => ids.includes(a.id)) };
+}
+
+/** Accounts that came back empty stay unmarked: a new connection can take a while to fill. */
+async function markHistoryFetched(data: SimplefinAccountSet, now: Date) {
+  const ids = data.accounts.filter((a) => a.transactions.length > 0).map((a) => a.id);
+  if (ids.length) await db().update(financeAccounts).set({ historyFetchedAt: now }).where(inArray(financeAccounts.simplefinId, ids));
 }
 
 function isoDay(unixSeconds: number): string {
@@ -217,19 +283,8 @@ export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer |
     if (!account.simplefinStartDate || earliest < account.simplefinStartDate) {
       await db().update(financeAccounts).set({ simplefinStartDate: earliest }).where(eq(financeAccounts.id, account.id));
     }
-    // SimpleFIN is the source of truth from its start date on: drop CSV rows
-    // that overlap it so history imported earlier never doubles up.
+    // SimpleFIN is the source of truth from its start date on.
     const cutoff = !account.simplefinStartDate || earliest < account.simplefinStartDate ? earliest : account.simplefinStartDate;
-    await db()
-      .delete(financeTransactions)
-      .where(
-        and(
-          eq(financeTransactions.accountId, account.id),
-          eq(financeTransactions.source, "csv"),
-          gte(financeTransactions.postedDate, cutoff),
-        ),
-      );
-
     for (let i = 0; i < rows.length; i += 500) {
       // Categories are worked out after the whole set is in (categorizeTransactions).
       const chunk = rows.slice(i, i + 500);
@@ -249,6 +304,8 @@ export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer |
         .returning({ inserted: sql<boolean>`(xmax = 0)` });
       inserted += result.filter((r) => r.inserted).length;
     }
+
+    await replaceCsvRows(account.id, cutoff);
 
     // Banks often re-issue a pending transaction under a new id once it
     // posts. Pending rows in this window that SimpleFIN no longer reports
@@ -270,4 +327,33 @@ export async function applyAccountSet(data: SimplefinAccountSet, owner: Viewer |
   }
   await refreshGuessedKinds();
   return inserted;
+}
+
+/**
+ * Drops the CSV rows bank sync now covers, so history imported earlier never
+ * doubles up. Categories, notes, trip links and review answers move to the
+ * bank's row for the same charge first.
+ */
+async function replaceCsvRows(accountId: string, cutoff: string) {
+  const covered = await db()
+    .select()
+    .from(financeTransactions)
+    .where(and(eq(financeTransactions.accountId, accountId), eq(financeTransactions.source, "csv"), gte(financeTransactions.postedDate, cutoff)));
+  if (covered.length === 0) return;
+  const bankRows = await db()
+    .select()
+    .from(financeTransactions)
+    .where(and(eq(financeTransactions.accountId, accountId), eq(financeTransactions.source, "simplefin")));
+  const row = (r: (typeof covered)[number]) => ({ id: r.id, date: r.postedDate, amount: r.amount, merchant: r.merchant });
+  const bankById = new Map(bankRows.map((r) => [r.id, r]));
+  const csvById = new Map(covered.map((r) => [r.id, r]));
+  await db().transaction(async (tx) => {
+    for (const p of pairCopies(bankRows.map(row), covered.map(row))) await carryOver(tx, bankById.get(p.a)!, csvById.get(p.b)!);
+    await tx.delete(financeTransactions).where(
+      inArray(
+        financeTransactions.id,
+        covered.map((r) => r.id),
+      ),
+    );
+  });
 }

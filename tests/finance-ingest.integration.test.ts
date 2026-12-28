@@ -83,6 +83,71 @@ describe("SimpleFIN sync", () => {
   });
 });
 
+describe("history for newly connected accounts", () => {
+  const card = (id: string, name: string, balanceDate: string, txns: [string, string, number][]) => ({
+    id,
+    name,
+    currency: "USD",
+    balance: -10,
+    "balance-date": day(balanceDate),
+    org: { name: "Bank" },
+    transactions: txns.map(([tid, date, amount]) => ({ id: tid, posted: day(date), amount, description: "GROCER" })),
+  });
+  const isoOf = (d: Date) => d.toISOString().slice(0, 10);
+  /** A bridge that honours start-date and the account filter. */
+  const bridge = (accounts: ReturnType<typeof card>[]) =>
+    vi.fn(async (_url: string, start: Date, _end: Date, ids?: string[]) => ({
+      errors: [],
+      accounts: accounts
+        .filter((a) => !ids || ids.includes(a.id))
+        .map((a) => ({ ...a, transactions: a.transactions.filter((t) => t.posted * 1000 >= start.getTime()) })),
+    }));
+  const ids = async () => (await db.select().from(financeTransactions)).map((r) => r.externalId).sort();
+
+  it("reads about 90 days for a bank added later, once, and only for that bank", async () => {
+    const old = card("OLD", "Checking", "2026-12-28", [["o1", "2026-12-20", -5]]);
+    await syncSimplefin({ trigger: "setup", now: new Date("2026-12-28T12:00:00Z"), fetcher: bridge([old]) });
+
+    const added = card("NEW", "Amex Gold", "2026-12-29", [["n1", "2026-10-15", -20], ["n2", "2026-12-27", -30]]);
+    const second = bridge([old, added]);
+    expect(await syncSimplefin({ trigger: "manual", now: new Date("2026-12-29T12:00:00Z"), fetcher: second })).toMatchObject({ status: "ok", inserted: 2 });
+    expect(await ids()).toEqual(["n1", "n2", "o1"]);
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(second.mock.calls[1][3]).toEqual(["NEW"]);
+    expect(isoOf(second.mock.calls[1][1])).toBe("2026-10-01");
+
+    const third = bridge([old, added]);
+    await syncSimplefin({ trigger: "manual", now: new Date("2026-12-30T12:00:00Z"), fetcher: third });
+    expect(third).toHaveBeenCalledTimes(1);
+  });
+
+  it("fills the hole when a broken connection comes back", async () => {
+    const at = (balanceDate: string, txns: [string, string, number][]) => bridge([card("A", "Visa", balanceDate, txns)]);
+    await syncSimplefin({ trigger: "setup", now: new Date("2026-11-01T12:00:00Z"), fetcher: at("2026-11-01", [["a1", "2026-10-30", -1]]) });
+    // Down: the balance date stands still while syncs keep running.
+    const down = at("2026-11-01", [["a1", "2026-10-30", -1]]);
+    await syncSimplefin({ trigger: "cron", now: new Date("2026-11-19T12:00:00Z"), fetcher: down });
+    expect(down).toHaveBeenCalledTimes(1);
+    await syncSimplefin({ trigger: "cron", now: new Date("2026-11-20T12:00:00Z"), fetcher: at("2026-11-20", [["a1", "2026-10-30", -1], ["a2", "2026-11-05", -2], ["a3", "2026-11-19", -3]]) });
+    expect(await ids()).toEqual(["a1", "a2", "a3"]);
+  });
+
+  it("keeps recent transactions and retries when the history request fails", async () => {
+    await syncSimplefin({ trigger: "setup", now: new Date("2026-11-20T12:00:00Z"), fetcher: bridge([]) });
+    const accounts = [card("NEW", "Amex Gold", "2026-11-21", [["n1", "2026-09-15", -20], ["n2", "2026-11-20", -30]])];
+    const ok = bridge(accounts);
+    const flaky = vi.fn(async (url: string, start: Date, end: Date, only?: string[]) => {
+      if (only) throw new Error("SimpleFIN request failed (500).");
+      return ok(url, start, end);
+    });
+    const result = await syncSimplefin({ trigger: "cron", now: new Date("2026-11-21T12:00:00Z"), fetcher: flaky });
+    expect(result).toMatchObject({ status: "ok", messages: [expect.stringContaining("older transactions")] });
+    expect(await ids()).toEqual(["n2"]);
+    await syncSimplefin({ trigger: "cron", now: new Date("2026-11-22T12:00:00Z"), fetcher: bridge(accounts) });
+    expect(await ids()).toEqual(["n1", "n2"]);
+  });
+});
+
 const CSV = `account,state,postedOn,payee,category,amount
 Chase Sapphire,cleared,2026-07-01,Whole Foods,Food & Dining: Groceries,-80.00
 Chase Sapphire,cleared,2026-08-01,Blue Bottle,Food & Dining: Coffee Shops,-6.00
@@ -126,6 +191,7 @@ describe("Simplifi CSV import", () => {
     expect(preview.accounts[0].suggestedAccountId).toBeNull();
     await commitCsvImport("user1", CSV, { "Chase Sapphire": "new", "Old Savings": "skip" });
     const [csvAcct] = await listAccounts("user1");
+    await db.update(financeTransactions).set({ category: "Gifts", subcategory: null, categorySource: "manual", notes: "for mom" }).where(eq(financeTransactions.postedDate, "2026-08-01"));
     // Simulate linking: the user maps SimpleFIN onto the CSV account.
     await db.update(financeAccounts).set({ simplefinId: "ACT-1" }).where(eq(financeAccounts.id, csvAcct.id));
     await syncSimplefin({
@@ -135,6 +201,8 @@ describe("Simplifi CSV import", () => {
     });
     const rows = await db.select().from(financeTransactions);
     expect(rows.map((r) => `${r.source}:${r.postedDate}`).sort()).toEqual(["csv:2026-07-01", "simplefin:2026-08-01"]);
+    // The person's category and note moved to the bank's row.
+    expect(rows.find((r) => r.source === "simplefin")).toMatchObject({ category: "Gifts", categorySource: "manual", notes: "for mom" });
   });
 });
 
