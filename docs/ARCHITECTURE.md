@@ -93,8 +93,8 @@ These are enforced by `tests/boundaries.test.ts`, which runs in CI.
 - **SimpleFIN** (`modules/finance/ingest/simplefin.ts`, `sync.ts`). One
   request per run pulls every account plus transactions since the last good
   run minus 5 days (89 days on the first run). An account whose full history
-  was never read (a bank added later, or one whose connection was down longer
-  than that window; `history_fetched_at` is null) gets one extra request for
+  was never read (a bank added later, one whose connection was down longer
+  than that window, or one with a charge pending for over a week; `history_fetched_at` is null) gets one extra request for
   its 89 days. Transactions are deduped on
   `(account, "simplefin", SimpleFIN id)`. Pending rows that SimpleFIN stops
   reporting are removed, since banks re-issue them under a new id when they

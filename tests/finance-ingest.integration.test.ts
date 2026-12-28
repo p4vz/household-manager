@@ -83,6 +83,34 @@ describe("SimpleFIN sync", () => {
   });
 });
 
+describe("pending charges that settle", () => {
+  it("drops the pending copy even when the posted charge is the account's only recent one", async () => {
+    const at = (now: string, txns: Parameters<typeof bankData>[0]) =>
+      syncSimplefin({ trigger: "cron", now: new Date(now), fetcher: async () => bankData(txns) });
+    await at("2026-11-15T12:00:00Z", [{ id: "P1", date: "2026-11-15", amount: "-147.34", desc: "CUBESMART", pending: true }]);
+    await at("2026-11-17T12:00:00Z", [{ id: "F1", date: "2026-11-17", amount: "-147.34", desc: "CUBESMART" }]);
+    expect((await db.select().from(financeTransactions)).map((r) => r.externalId)).toEqual(["F1"]);
+  });
+
+  it("reads the full history when a charge has been pending for over a week", async () => {
+    const posted = [
+      { id: "F0", date: "2026-10-01", amount: "-5.00", desc: "COFFEE" },
+      { id: "F1", date: "2026-11-03", amount: "-98.16", desc: "HOTEL" },
+    ];
+    await syncSimplefin({ trigger: "setup", now: new Date("2026-11-12T12:00:00Z"), fetcher: async () => bankData([posted[0]]) });
+    const [acct] = await listAccounts("user1");
+    await db.insert(financeTransactions).values({
+      accountId: acct.id, source: "simplefin", externalId: "P1", postedDate: "2026-11-01", amount: -98.16, description: "HOTEL", merchant: "Hotel", pending: true,
+    });
+    const fetcher = vi.fn(async (_u: string, _s: Date, _e: Date, ids?: string[]) => bankData(ids ? posted : [{ id: "F2", date: "2026-11-19", amount: "-1.00", desc: "GUM" }]));
+    await syncSimplefin({ trigger: "cron", now: new Date("2026-11-20T12:00:00Z"), fetcher });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect((await db.select().from(financeTransactions)).map((r) => r.externalId).sort()).toEqual(["F0", "F1", "F2"]);
+    await syncSimplefin({ trigger: "cron", now: new Date("2026-11-21T12:00:00Z"), fetcher });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("history for newly connected accounts", () => {
   const card = (id: string, name: string, balanceDate: string, txns: [string, string, number][]) => ({
     id,
