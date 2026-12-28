@@ -1,9 +1,16 @@
--- Two charges on the same day had no fixed order, so a later sync could record
--- the same pair again the other way round. Keep one row per pair: the one a
--- person settled if there is one, otherwise the oldest.
-DELETE FROM "finance_double_charges" AS d
-USING "finance_double_charges" AS k
-WHERE d."first_id" = k."second_id"
-  AND d."second_id" = k."first_id"
-  AND ((d."status" <> 'open'), -extract(epoch FROM d."updated_at"), d."id")
-    < ((k."status" <> 'open'), -extract(epoch FROM k."updated_at"), k."id");
+-- Charges on the same day had no fixed order, so later syncs recorded the same
+-- charges again as a different pair. Keep each charge in one pair: ones a
+-- person settled first, then the oldest.
+DO $$
+DECLARE
+  p record;
+  seen uuid[] := '{}';
+BEGIN
+  FOR p IN SELECT "id", "first_id", "second_id" FROM "finance_double_charges" ORDER BY ("status" = 'open'), "created_at", "id" LOOP
+    IF p.first_id = ANY(seen) OR p.second_id = ANY(seen) THEN
+      DELETE FROM "finance_double_charges" WHERE "id" = p.id;
+    ELSE
+      seen := seen || p.first_id || p.second_id;
+    END IF;
+  END LOOP;
+END $$;

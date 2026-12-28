@@ -55,4 +55,9 @@ export function isCardPaymentReceived(kind: string | null | undefined, amount: n
   return (kind === "credit" || kind === "business_credit" || kind === "loan") && amount > 0 && CARD_PAYMENT_RECEIVED.test(description);
 }
 
+/** Money sent out by Zelle or Venmo. Card payments and money in are not. */
+export function isPersonPayment(text: string, amount: number): boolean {
+  return amount < 0 && /\b(zelle|venmo)\b/i.test(text) && !/\bcredit card\b/i.test(text);
+}
+
 export { guessAccountKind } from "./account-kind";

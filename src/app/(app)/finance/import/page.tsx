@@ -8,7 +8,8 @@ export default function ImportPage() {
       <p className="text-sm opacity-80">
         In Quicken Simplifi, open Transactions, choose all dates, and export to CSV. Rows already in the
         app, and rows from dates the bank sync already covers, are skipped, so it is safe to import the
-        same file more than once.
+        same file more than once. A CSV downloaded from a card&apos;s own site, such as American Express,
+        works too: choose which account it belongs to after the preview.
       </p>
       <CsvImporter preview={previewCsvAction} commit={commitCsvAction} />
     </section>

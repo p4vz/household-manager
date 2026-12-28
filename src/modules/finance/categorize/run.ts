@@ -4,6 +4,7 @@ import { z } from "zod";
 import { runStructured } from "@/core/ai/run";
 import { sanitizePayload } from "@/core/ai/sanitize";
 import { db } from "@/core/db/client";
+import { isPersonPayment } from "../ingest/merchant";
 import { stripAccountNumbers } from "../ingest/redact";
 import {
   financeAccounts as a,
@@ -165,7 +166,8 @@ export async function categorizeTransactions(opts: { ai: boolean; now?: Date }):
     const d = decide(target, index);
     if (d.category && d.confidence >= CONFIDENT) {
       result.fromHistory += await applyDecision(target.id, d as Decision & { category: string }, "history");
-    } else {
+    } else if (!isPersonPayment(`${target.description} ${target.merchant}`, target.amount)) {
+      // Payments to people carry their full names, so those never go to Claude.
       ambiguous.push({ target, decision: d });
     }
   }

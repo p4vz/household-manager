@@ -230,9 +230,45 @@ describe("possible double charges", () => {
     // Migration 0037 clears pairs already recorded twice and keeps the settled one.
     await db.insert(financeDoubleCharges).values({ firstId: id(1), secondId: id(2) });
     await db.execute(sql.raw(readFileSync("drizzle/0037_double_charge_pairs_once.sql", "utf8")));
-    const left = await db.select().from(financeDoubleCharges);
+    let left = await db.select().from(financeDoubleCharges);
     expect(left).toHaveLength(1);
     expect(left[0]).toMatchObject({ firstId: id(2), status: "fine" });
+    // Three charges that day were paired up in several ways.
+    await db.insert(financeTransactions).values(charge(3));
+    await db.insert(financeDoubleCharges).values([{ firstId: id(1), secondId: id(3) }, { firstId: id(3), secondId: id(2) }]);
+    await db.execute(sql.raw(readFileSync("drizzle/0037_double_charge_pairs_once.sql", "utf8")));
+    left = await db.select().from(financeDoubleCharges);
+    expect(left.map((r) => r.status)).toEqual(["fine"]);
+  });
+});
+
+describe("Zelle and Venmo payments", () => {
+  it("count as spending, except to a household member or once a person set a category, and can be switched back", async () => {
+    vi.stubEnv("HOUSEHOLD_LEGAL_NAMES", "Jane Roe=Janie");
+    const { applyPeoplePayments } = await import("@/modules/finance/ingest/people-payments");
+    const [acct] = await db.insert(financeAccounts).values({ bankName: "Checking", kind: "checking", owner: "joint" }).returning();
+    const row = (externalId: string, amount: number, description: string, merchant: string, extra = {}) => ({
+      accountId: acct.id, source: "simplefin" as const, externalId, postedDate: "2026-11-20", amount, description, merchant, isTransfer: true, ...extra,
+    });
+    await db.insert(financeTransactions).values([
+      row("friend", -80, "ZELLE TO DOE SAM ON 11/20 REF # ABC", "Zelle Transfer"),
+      row("venmo", -20, "VENMO PAYMENT", "Transfer to Venmo"),
+      row("spouse", -500, "ZELLE TO ROE JANE ON 11/20 REF # DEF", "Zelle Transfer"),
+      row("in", 60, "ZELLE FROM DOE SAM ON 11/20", "Zelle Transfer"),
+      row("byhand", -70, "ZELLE TO DOE SAM ON 11/19", "Zelle Transfer", { category: "Transfer", categorySource: "manual" }),
+      row("card", -400, "AMEX EPAYMENT", "American Express Credit Card"),
+    ]);
+    const spending = async () => (await db.select().from(financeTransactions)).filter((r) => !r.isTransfer).map((r) => r.externalId).sort();
+    await applyPeoplePayments();
+    expect(await spending()).toEqual(["friend", "venmo"]);
+    expect((await db.select().from(financeTransactions)).find((r) => r.externalId === "friend")?.merchant).toBe("Zelle To Doe Sam");
+    await finance.setCountsPeoplePayments(false);
+    expect(await spending()).toEqual([]);
+    await applyPeoplePayments();
+    expect(await spending()).toEqual([]);
+    await finance.setCountsPeoplePayments(true);
+    expect(await spending()).toEqual(["friend", "venmo"]);
+    vi.unstubAllEnvs();
   });
 });
 

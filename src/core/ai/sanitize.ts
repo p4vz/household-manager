@@ -63,8 +63,16 @@ export function scrubIdentifiers(input: string): string {
   return out.replace(BOOKING_CODE, (m) => (FLIGHT_NUMBER.test(m) ? m : REDACTED));
 }
 
+// "Zelle To Doe Sam": the bank writes the other person's full name.
+const PAID_PERSON = /\b(zelle|venmo)\s+(?:payment\s+|transfer\s+)?(to|from)\s+\p{L}[\p{L}'. -]*/giu;
+
 export function scrubText(input: string, legalNames: readonly string[] = []): string {
   let out = scrubIdentifiers(input.replace(ENDING_IN, REDACTED));
+  // Household members keep their first name (the surname goes below); anyone else is not named.
+  const members = legalNames.map(parseNameEntry).flatMap((p) => [p.given, p.nickname]).flatMap((n) => (n ? [n.toLowerCase()] : []));
+  out = out.replace(PAID_PERSON, (match, app: string, way: string) =>
+    match.toLowerCase().split(/[^\p{L}]+/u).some((w) => members.includes(w)) ? match : `${app} ${way} a person`,
+  );
   for (const p of NUMBER_PATTERNS) out = out.replace(p, REDACTED);
   out = scrubNames(out, legalNames);
   return out.replace(/\s{2,}/g, " ").trim();

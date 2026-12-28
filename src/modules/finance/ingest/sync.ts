@@ -10,6 +10,7 @@ import { cleanUpDuplicates } from "./duplicates";
 import { pairCopies } from "./duplicates-core";
 import type { Viewer } from "../access";
 import { getAccessUrl, newAccountOwner } from "./credentials";
+import { applyPeoplePayments } from "./people-payments";
 import { guessAccountKind, kindsCompatible } from "./account-kind";
 import { refreshGuessedKinds } from "./kinds";
 import { isCardPaymentReceived, looksLikeTransfer, normalizeMerchant } from "./merchant";
@@ -113,6 +114,7 @@ export async function syncSimplefin(opts: {
     await cleanUpDuplicates({ now, since: appliedAt }).catch((err) =>
       console.error(`[finance] duplicate check failed: ${err instanceof Error ? err.message : err}`),
     );
+    await applyPeoplePayments();
     // From history only (no AI here): amount, account, memo, recurrence and
     // past categories. The scheduled run asks Claude about what is left.
     await categorizeTransactions({ ai: false, now }).catch((err) =>
