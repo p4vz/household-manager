@@ -57,6 +57,19 @@ export function guessAccountKind(name: string): AccountKind {
   return "other";
 }
 
+/**
+ * The type to suggest for an account in the Finance review. An untyped one
+ * goes by its name. A plain card or checking account whose name says it is a
+ * business one (typed before business types existed) gets the business type.
+ */
+export function suggestedAccountKind(kind: AccountKind, name: string, bankName: string): AccountKind {
+  if (kind === "other") return guessAccountKind(name);
+  if (!BUSINESS.test(`${name} ${bankName}`)) return kind;
+  if (kind === "credit") return "business_credit";
+  if (kind === "checking") return "business_checking";
+  return kind;
+}
+
 /** Money in that only a card sees: the payment from the bank, or a rewards credit. */
 const CARD_CREDIT = /(payment\s*[-–]?\s*thank\s*you|thank you for (your )?payment|autopay payment|cash ?back redemption|rewards? redemption|statement credit)/i;
 /** Charges that only a card sees. */

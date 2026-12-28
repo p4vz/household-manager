@@ -5,11 +5,15 @@ import {
   ACCOUNT_KIND_LABELS,
   OWNER_LABELS,
   formatPair,
+  type accountFacts,
   type categoryReview,
   type largePurchases,
   type listReviewActions,
   type reconcileReport,
 } from "@/modules/finance/api";
+import { AccountFactsView } from "@/modules/finance/ui/account-facts";
+import { CardThumbsProvider } from "@/modules/finance/ui/card-thumbs";
+import { MergeTarget } from "@/modules/finance/ui/merge-target";
 import { ASSET_KIND_LABELS, type listAssets, type listOpenTasks } from "@/modules/maintenance/api";
 import {
   answerPurchaseAction,
@@ -32,6 +36,9 @@ export type ReviewData = {
   message: string | null;
   threshold: number;
   report: Awaited<ReturnType<typeof reconcileReport>>;
+  facts: Awaited<ReturnType<typeof accountFacts>>;
+  /** Card pictures by account id. */
+  images: Record<string, string>;
   cats: Awaited<ReturnType<typeof categoryReview>>;
   large: Awaited<ReturnType<typeof largePurchases>>;
   log: Awaited<ReturnType<typeof listReviewActions>>;
@@ -124,39 +131,25 @@ export function ReviewView(d: ReviewData) {
           </>
         }
       >
+        <CardThumbsProvider images={d.images}>
         {report.imported.length > 0 && (
           <Group title="Combine imported history with the linked account" hint="Pick the bank account it belongs to, then Merge.">
             {report.imported.map((a) => (
               <Item key={a.accountId}>
                 <form action={mergeAccountAction} className="space-y-2">
                   <input type="hidden" name="fromId" value={a.accountId} />
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-medium">{a.name}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {plural(a.count, "transaction")} · {a.first} to {a.last} · {OWNER_LABELS[a.owner]}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm text-muted-foreground">Belongs to</span>
-                    <select name="intoId" defaultValue={a.suggestedIntoId ?? ""} required className={`${input} min-w-56 flex-1`}>
-                      <option value="" disabled>
-                        Pick the linked account
-                      </option>
-                      {a.candidates.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({ACCOUNT_KIND_LABELS[c.kind]}, {OWNER_LABELS[c.owner]}){c.id === a.suggestedIntoId ? " · likely match" : ""}
-                        </option>
-                      ))}
-                    </select>
+                  <p className="font-medium">{a.name}</p>
+                  {d.facts[a.accountId] && <AccountFactsView facts={d.facts[a.accountId]} />}
+                  <MergeTarget
+                    candidates={a.candidates.flatMap((c) => d.facts[c.id] ?? [])}
+                    suggestedId={a.suggestedIntoId}
+                    fromOwner={OWNER_LABELS[a.owner]}
+                    selectClassName={`${input} min-w-0 basis-56 flex-1`}
+                  >
                     <SubmitButton className={primary} pending="Merging…">
                       Merge
                     </SubmitButton>
-                  </div>
-                  {a.candidates.some((c) => c.owner !== a.owner) && (
-                    <p className="text-xs text-muted-foreground">
-                      Heads up: if the linked account has a different owner, this history becomes visible to whoever can see that account.
-                    </p>
-                  )}
+                  </MergeTarget>
                 </form>
               </Item>
             ))}
@@ -223,6 +216,7 @@ export function ReviewView(d: ReviewData) {
                 <form action={renameAccountAction} className="space-y-2">
                   <input type="hidden" name="id" value={x.accountId} />
                   <p className="text-xs text-muted-foreground">Now called “{x.current}”</p>
+                  {d.facts[x.accountId] && <AccountFactsView facts={d.facts[x.accountId]} />}
                   <div className="flex flex-wrap items-center gap-2">
                     <input name="displayName" defaultValue={x.suggested} maxLength={80} className={`${input} min-w-48 flex-1`} aria-label="Nickname" />
                     <select name="kind" defaultValue={x.suggestedKind} className={input} aria-label="Type">
@@ -234,11 +228,18 @@ export function ReviewView(d: ReviewData) {
                     </select>
                     <SubmitButton className={primary}>Save</SubmitButton>
                   </div>
+                  {x.suggestedKind !== x.kind && (
+                    <p className="text-xs text-muted-foreground">
+                      The type is {ACCOUNT_KIND_LABELS[x.kind]} now. From its name, we suggest {ACCOUNT_KIND_LABELS[x.suggestedKind]}.
+                    </p>
+                  )}
                 </form>
               </Item>
             ))}
           </Group>
         )}
+
+        </CardThumbsProvider>
 
         {warnings.length > 0 && (
           <Group title="Worth a look" hint="Things that may mean missing history or a stale balance.">

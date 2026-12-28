@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/core/db/client";
 import { canSeeOwner, HiddenAccountError, visibleTo, type Viewer } from "../access";
-import { accountFamily, guessAccountKind, kindsCompatible } from "../ingest/account-kind";
+import { accountFamily, guessAccountKind, kindsCompatible, suggestedAccountKind } from "../ingest/account-kind";
 import { refreshGuessedKinds } from "../ingest/kinds";
 import { cleanTypedName } from "../ingest/redact";
 import { ACCOUNT_KIND_LABELS, financeAccounts, financeTransactions as t, type AccountKind, type Owner } from "../schema";
@@ -95,7 +95,7 @@ export type ImportedMatch = {
    * Linked accounts it could go into. Never one of another family: a bank
    * account's history is never offered a credit card, or the reverse.
    */
-  candidates: { id: string; name: string; owner: Owner; kind: AccountKind; score: number; simplefinStartDate: string | null }[];
+  candidates: { id: string; name: string; owner: Owner; kind: AccountKind; score: number; simplefinStartDate: string | null; copy: boolean }[];
 };
 
 export type DuplicatePair = {
@@ -245,12 +245,14 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
         kind: l.kind,
         score: Math.max(nameSimilarity(nameOf(a), nameOf(l)), nameSimilarity(a.bankName, l.bankName), l.officialName ? nameSimilarity(nameOf(a), l.officialName) : 0),
         simplefinStartDate: l.simplefinStartDate,
+        copy: Boolean(l.mirrorOfId),
       }))
-      .sort((x, y) => Number(y.kind === kind) - Number(x.kind === kind) || y.score - x.score || x.name.localeCompare(y.name));
+      // An account that only repeats another one's charges comes last.
+      .sort((x, y) => Number(x.copy) - Number(y.copy) || Number(y.kind === kind) - Number(x.kind === kind) || y.score - x.score || x.name.localeCompare(y.name));
     // Suggest only an account of the same family (checking with checking or
     // savings, card with card); an untyped one is listed, never suggested.
     const family = accountFamily(kind);
-    const best = candidates.find((c) => family && accountFamily(c.kind) === family && c.score >= 0.5);
+    const best = candidates.find((c) => family && !c.copy && accountFamily(c.kind) === family && c.score >= 0.5);
     imported.push({
       accountId: a.id,
       name: nameOf(a),
@@ -267,9 +269,9 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
   for (const a of accounts) {
     const current = nameOf(a);
     const suggested = tidyAccountName(current);
-    const guessed = guessAccountKind(`${current} ${a.officialName ?? ""}`);
-    const suggestedKind = a.kind === "other" ? guessed : a.kind;
-    if (suggested !== current || suggestedKind !== a.kind) {
+    const suggestedKind = suggestedAccountKind(a.kind, `${current} ${a.officialName ?? ""}`, a.bankName);
+    // A type a person saved is not a reason to ask again, only one we guessed.
+    if (suggested !== current || (suggestedKind !== a.kind && (a.kind === "other" || a.kindSource === "guess"))) {
       names.push({ accountId: a.id, current, suggested, kind: a.kind, suggestedKind, owner: a.owner });
     }
   }

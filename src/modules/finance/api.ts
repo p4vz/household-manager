@@ -663,7 +663,7 @@ export async function listExpectedExpenses(fromDate: string) {
 }
 
 /** On-screen owner labels (names only on screen; AI and MCP keep User 1 / User 2). */
-export const OWNER_LABELS: Record<Owner, string> = { user1: "Pavel", user2: "Raisa", joint: "Joint" };
+export { OWNER_LABELS } from "./schema";
 export { OWNERS, ACCOUNT_KINDS, ACCOUNT_KIND_LABELS, CARD_KINDS, type Owner, type AccountKind } from "./schema";
 
 // ---------- in-app assistant (src/assistant) ----------
@@ -698,6 +698,7 @@ export {
   type NameFix,
   type CoverageNote,
 } from "./review/reconcile";
+export { accountFacts, type AccountFacts } from "./review/account-facts";
 export { categoryReview, proposeCategoriesWithAi, applyCategoryMapping, type CategoryReviewRow, type CategoryMapping } from "./review/categories";
 export { TAXONOMY, PARENTS, allChoices, formatPair, parsePair, type CategoryPair } from "./review/taxonomy";
 export {

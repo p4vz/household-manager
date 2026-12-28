@@ -2,6 +2,7 @@ import { aiConfigured } from "@/core/ai/keys";
 import { requireUserOrRedirect } from "@/core/auth/guard";
 import {
   OWNER_LABELS,
+  accountFacts,
   allChoices,
   categoryReview,
   largePurchases,
@@ -9,6 +10,7 @@ import {
   listReviewActions,
   reconcileReport,
   viewerFromLabel,
+  visibleAccountImages,
 } from "@/modules/finance/api";
 import { listAssets, listOpenTasks } from "@/modules/maintenance/api";
 import { ReviewView } from "./review-view";
@@ -23,8 +25,10 @@ export default async function FinanceReviewPage({ searchParams }: PageProps<"/fi
   const viewer = viewerFromLabel(user.owner);
   const { m } = await searchParams;
   const threshold = await largeThreshold(viewer);
-  const [report, cats, large, log, ai, assets, tasks] = await Promise.all([
-    reconcileReport(viewer),
+  const [report, images, cats, large, log, ai, assets, tasks] = await Promise.all([
+    // The report settles guessed types first, so the facts are read after it.
+    reconcileReport(viewer).then(async (r) => ({ ...r, facts: await accountFacts(viewer) })),
+    visibleAccountImages(viewer),
     categoryReview(viewer),
     largePurchases(viewer, threshold),
     listReviewActions(viewer),
@@ -38,6 +42,8 @@ export default async function FinanceReviewPage({ searchParams }: PageProps<"/fi
       message={typeof m === "string" ? m : null}
       threshold={threshold}
       report={report}
+      facts={report.facts}
+      images={images}
       cats={cats}
       large={large}
       log={log}
