@@ -155,12 +155,36 @@ function snapshot(row: typeof t.$inferSelect): TxnSnapshot {
 }
 
 /** Records new possible double charges (never removes anything). Returns how many were added. */
+const repeatKey = (accountId: string, merchant: string, amount: number) => `${accountId}|${merchant.toLowerCase()}|${amount.toFixed(2)}`;
+
+/**
+ * Pairs that come back every month (two life insurance policies at the same
+ * price): once a member has marked the same merchant and amount on an account
+ * as fine in two different months, later ones are settled the same way. One
+ * answer is not enough, and a disputed pair keeps the merchant flagged.
+ */
+async function settledRepeats(): Promise<Set<string>> {
+  const rows = await db()
+    .select({ status: financeDoubleCharges.status, accountId: t.accountId, merchant: t.merchant, amount: t.amount, date: t.postedDate })
+    .from(financeDoubleCharges)
+    .innerJoin(t, eq(t.id, financeDoubleCharges.secondId));
+  const months = new Map<string, Set<string>>();
+  const disputed = new Set<string>();
+  for (const r of rows) {
+    const key = repeatKey(r.accountId, r.merchant, r.amount);
+    if (r.status === "disputed") disputed.add(key);
+    if (r.status === "fine") months.set(key, (months.get(key) ?? new Set()).add(r.date.slice(0, 7)));
+  }
+  return new Set([...months].filter(([key, m]) => m.size >= 2 && !disputed.has(key)).map(([key]) => key));
+}
+
 async function flagDoubleCharges(from: string): Promise<number> {
   const accounts = await db().select({ id: financeAccounts.id }).from(financeAccounts).where(eq(financeAccounts.active, true));
   // A charge already in a pair stays in that one, so a pair a person has
   // settled never comes back, whichever way round the two are read.
   const known = await db().select({ a: financeDoubleCharges.firstId, b: financeDoubleCharges.secondId }).from(financeDoubleCharges);
   const paired = new Set(known.flatMap((p) => [p.a, p.b]));
+  const settled = await settledRepeats();
   let added = 0;
   for (const a of accounts) {
     const rows = await db()
@@ -170,12 +194,18 @@ async function flagDoubleCharges(from: string): Promise<number> {
       .orderBy(asc(t.postedDate), asc(t.createdAt), asc(t.id));
     const pairs = findDoubleCharges(rows.filter((r) => !paired.has(r.id)));
     if (!pairs.length) continue;
+    const byId = new Map(rows.map((r) => [r.id, r]));
     const result = await db()
       .insert(financeDoubleCharges)
-      .values(pairs.map((p) => ({ firstId: p.first, secondId: p.second })))
+      .values(
+        pairs.map((p) => {
+          const r = byId.get(p.second)!;
+          return { firstId: p.first, secondId: p.second, status: settled.has(repeatKey(a.id, r.merchant, r.amount)) ? ("fine" as const) : ("open" as const) };
+        }),
+      )
       .onConflictDoNothing()
-      .returning({ id: financeDoubleCharges.id });
-    added += result.length;
+      .returning({ status: financeDoubleCharges.status });
+    added += result.filter((r) => r.status === "open").length;
   }
   return added;
 }

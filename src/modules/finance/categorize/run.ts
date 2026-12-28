@@ -1,9 +1,10 @@
 import "server-only";
-import { and, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { runStructured } from "@/core/ai/run";
 import { sanitizePayload } from "@/core/ai/sanitize";
 import { db } from "@/core/db/client";
+import { ruleKey } from "../ingest/categorize";
 import { isPersonPayment } from "../ingest/merchant";
 import { stripAccountNumbers } from "../ingest/redact";
 import {
@@ -20,6 +21,7 @@ import {
   buildIndex,
   CONFIDENT,
   decide,
+  accountRuleKey,
   effectiveSource,
   type Decision,
   type HistoryTxn,
@@ -112,6 +114,23 @@ async function applyDecision(id: string, d: { category: string; subcategory: str
 }
 
 /**
+ * New rows that look like transfers (a card payment by its name) but whose
+ * merchant a person has given a spending category, for all of them or on that
+ * account: let them through, so the rule below files them as spending.
+ */
+async function countRuledTransfers(): Promise<void> {
+  const rules = (await db().select().from(financeCategoryRules).where(eq(financeCategoryRules.source, "manual"))).filter((r) => !TRANSFER_CATEGORY.test(r.category));
+  if (rules.length === 0) return;
+  const keys = new Set(rules.map((r) => r.merchant));
+  const rows = await db()
+    .select({ id: t.id, merchant: t.merchant, accountId: t.accountId })
+    .from(t)
+    .where(and(eq(t.isTransfer, true), isNull(t.category), eq(t.source, "simplefin"), lt(t.amount, 0)));
+  const ids = rows.filter((r) => keys.has(ruleKey(r.merchant)) || keys.has(accountRuleKey(r.merchant, r.accountId))).map((r) => r.id);
+  if (ids.length) await db().update(t).set({ isTransfer: false }).where(inArray(t.id, ids));
+}
+
+/**
  * Categorize every uncategorized transaction from what is already known:
  * past transactions (imported history first), merchant rules, recurring
  * charges, subscriptions and expected costs. Then, when `ai` is on, ask
@@ -125,6 +144,7 @@ export async function categorizeTransactions(opts: { ai: boolean; now?: Date }):
   const today = (opts.now ?? new Date()).toISOString().slice(0, 10);
   const result: CategorizeResult = { categorized: 0, fromHistory: 0, byAi: 0, corrected: 0, undecided: 0, batches: 0 };
 
+  await countRuledTransfers();
   const pendingRows = await db()
     .select(columns)
     .from(t)

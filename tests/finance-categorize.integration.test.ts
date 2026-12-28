@@ -104,4 +104,18 @@ describe("categorizing synced transactions", () => {
     expect(new Set(Object.values(await cat()))).toEqual(new Set(["Travel", null]));
     expect((await db.select().from(financeCategoryRules)).filter((r) => r.merchant.includes("doe ann"))).toHaveLength(1);
   });
+
+  it("counts a payment to a card the app doesn't track as spending once a person gives it a category", async () => {
+    const pay = (externalId: string, merchant: string) => ({
+      accountId: card, source: "simplefin" as const, externalId, postedDate: "2026-11-10", amount: -400, description: merchant.toUpperCase(), merchant, isTransfer: true,
+    });
+    await db.insert(financeTransactions).values([pay("s1", "Synchrony Credit Card"), pay("c1", "Chase Credit Card")]);
+    await setMerchantCategory("Synchrony Credit Card", "Home", "Furnishings");
+    await db.insert(financeTransactions).values(pay("s2", "Synchrony Credit Card"));
+    await categorizeTransactions({ ai: false, now });
+    const rows = (await db.select().from(financeTransactions)).filter((r) => ["s1", "s2", "c1"].includes(r.externalId));
+    expect(Object.fromEntries(rows.map((r) => [r.externalId, [r.category, r.isTransfer]]))).toEqual({ s1: ["Home", false], s2: ["Home", false], c1: [null, true] });
+    await setMerchantCategory("Synchrony Credit Card", "Transfer", "Credit Card Payment");
+    expect((await db.select().from(financeTransactions)).find((r) => r.externalId === "s2")?.isTransfer).toBe(true);
+  });
 });
