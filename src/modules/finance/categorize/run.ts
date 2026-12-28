@@ -83,11 +83,14 @@ async function loadIndex(today: string): Promise<Index> {
   return buildIndex({ history, charges, rules, subscriptions, expected, today });
 }
 
-const TRANSFER_CATEGORY = /^(transfers?|credit card payment)\b/i;
+export const TRANSFER_CATEGORY = /^(transfers?|credit card payment)\b/i;
 
 function shiftDays(iso: string, days: number): string {
   return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
+
+/** Claude sometimes answers with a sentence ("Altitude; pending, name only guess"). That is not a subcategory. */
+const shortName = (s: string | null) => (s && s.trim().length <= 40 ? s.trim() : null);
 
 async function applyDecision(id: string, d: { category: string; subcategory: string | null; reason: string }, source: CategorySource, onlyIfSource?: CategorySource[]) {
   const where = onlyIfSource
@@ -184,7 +187,7 @@ export async function categorizeTransactions(opts: { ai: boolean; now?: Date }):
         const item = batch[ans.id];
         if (!item || !ans.category || !categories.includes(ans.category)) continue; // ignore anything invented
         const why = item.decision.reason !== "no similar history" ? `Claude, from: ${item.decision.reason}` : "Claude";
-        result.byAi += await applyDecision(item.target.id, { category: ans.category, subcategory: ans.subcategory, reason: why }, "ai");
+        result.byAi += await applyDecision(item.target.id, { category: ans.category, subcategory: shortName(ans.subcategory), reason: why }, "ai");
       }
     }
   }
