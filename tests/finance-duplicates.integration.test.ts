@@ -242,6 +242,39 @@ describe("possible double charges", () => {
   });
 });
 
+describe("the transactions behind a double charge", () => {
+  it("are shown with the bank's wording and other visits, only to a member who can see the account", async () => {
+    const [acct] = await db.insert(financeAccounts).values({ bankName: "Signify", kind: "business_credit", owner: "user1" }).returning();
+    const row = (externalId: string, postedDate: string, amount: number, description: string) => ({
+      accountId: acct.id, source: "simplefin" as const, externalId, postedDate, amount, description, merchant: "Best Buy",
+    });
+    await db.insert(financeTransactions).values([
+      row("b1", "2026-11-23", -116.59, "BEST BUY 00012345 PHILADELPHIA PA"),
+      row("b2", "2026-11-24", -116.59, "BEST BUY 00067890 PHILADELPHIA PA"),
+      row("refund", "2026-11-28", 42.39, "BEST BUY RETURN"),
+    ]);
+    await cleanUpDuplicates({ now: NOW });
+    const [flag] = await finance.doubleCharges("user1");
+    const detail = (await finance.doubleChargeDetail("user1", flag.id))!;
+    expect(detail.charges.map((c) => c.date)).toEqual(["2026-11-23", "2026-11-24"]);
+    expect(detail.charges[0]).toMatchObject({ bankText: "BEST BUY PHILADELPHIA PA", account: "Signify", amount: -116.59 });
+    expect(detail.sameBankText).toBe(false);
+    expect(detail.others.map((o) => o.amount)).toEqual([42.39]);
+
+    // The home page opens the same pair.
+    const { needsAttention } = await import("@/assistant/attention");
+    const money = (await needsAttention("user1", "2026-11-30", NOW)).find((g) => g.key === "money");
+    expect(money?.items.find((i) => i.key.startsWith("double-charge"))).toMatchObject({
+      title: "Possible double charge: Best Buy",
+      detail: "$116.59 twice, 2026-11-23 and 2026-11-24",
+      href: `/finance/double-charges/${flag.id}`,
+    });
+
+    expect(await finance.doubleChargeDetail("user2", flag.id)).toBeNull();
+    expect(await finance.doubleChargeDetail("user1", acct.id)).toBeNull();
+  });
+});
+
 describe("Zelle and Venmo payments", () => {
   it("count as spending, except to a household member or once a person set a category, and can be switched back", async () => {
     vi.stubEnv("HOUSEHOLD_LEGAL_NAMES", "Jane Roe=Janie");
