@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { readFileSync } from "node:fs";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "@/core/db/client";
 import { financeAccounts, financeDoubleCharges, financeReviewActions, financeTransactions } from "@/core/db/schema";
@@ -206,6 +207,32 @@ describe("possible double charges", () => {
     await cleanUpDuplicates({ now: NOW });
     const [row] = await db.select().from(financeDoubleCharges);
     expect(row.status).toBe("fine");
+  });
+
+  it("lists same-day charges once, even if a later sync reads them the other way round", async () => {
+    const [acct] = await db.insert(financeAccounts).values({ bankName: "Checking", kind: "checking", owner: "joint" }).returning();
+    const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const charge = (n: number) => ({
+      id: id(n),
+      accountId: acct.id,
+      source: "simplefin" as const,
+      externalId: `e${n}`,
+      postedDate: "2026-11-24",
+      amount: -15.53,
+      description: "ERIE",
+      merchant: "Erie Life Insurance",
+    });
+    await db.insert(financeTransactions).values([charge(1), charge(2)]);
+    await db.insert(financeDoubleCharges).values({ firstId: id(2), secondId: id(1), status: "fine" });
+    expect((await cleanUpDuplicates({ now: NOW })).doubleChargesFlagged).toBe(0);
+    expect(await finance.doubleCharges("user1")).toHaveLength(0);
+
+    // Migration 0037 clears pairs already recorded twice and keeps the settled one.
+    await db.insert(financeDoubleCharges).values({ firstId: id(1), secondId: id(2) });
+    await db.execute(sql.raw(readFileSync("drizzle/0037_double_charge_pairs_once.sql", "utf8")));
+    const left = await db.select().from(financeDoubleCharges);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatchObject({ firstId: id(2), status: "fine" });
   });
 });
 

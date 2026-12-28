@@ -8,7 +8,8 @@
 const NUMBER_RUN = /\s*[([]?\s*(?:[.*xX#•…-]{2,}|#)?\s*\d(?:[ -]?\d){3,}\s*[)\]]?/g;
 
 export function stripAccountNumbers(name: string, fallback = "Account"): string {
-  const out = name.replace(NUMBER_RUN, " ").replace(/\s{2,}/g, " ").trim();
+  // Some banks send "®" in a broken encoding; it arrives as replacement characters.
+  const out = name.replace(/\uFFFD+/g, " ").replace(NUMBER_RUN, " ").replace(/\s{2,}/g, " ").trim();
   return out || fallback;
 }
 

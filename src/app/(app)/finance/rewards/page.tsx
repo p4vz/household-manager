@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { formatMoney } from "@/lib/utils";
 import Link from "next/link";
 import { requireUserOrRedirect } from "@/core/auth/guard";
+import { householdTimeZone } from "@/core/time/zoned";
 import {
   OWNER_LABELS,
   cardCatalog,
@@ -200,7 +201,7 @@ export default async function RewardsPage() {
             <CardTitle>AI card advisor</CardTitle>
             <CardDescription>
               Runs on the 1st of each month or on demand. Sees only per-card and per-category totals, never transactions or account numbers.
-              {advisor ? ` Last run ${advisor.createdAt.toLocaleString()} with ${advisor.provider === "gemini" ? "Gemini" : "Claude"}.` : ""}
+              {advisor ? ` Last run ${advisor.createdAt.toLocaleString("en-US", { timeZone: householdTimeZone() })} with ${advisor.provider === "gemini" ? "Gemini" : "Claude"}.` : ""}
             </CardDescription>
           </div>
           <AdvisorButton action={runAdvisorAction} />
