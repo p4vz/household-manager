@@ -21,6 +21,7 @@ import {
   setBudget,
   setCountsPeoplePayments,
   setMerchantCategory,
+  setTransactionCategory,
   updateAccount,
   acceptCatalogChange,
   addCatalogProduct,
@@ -224,11 +225,20 @@ export async function categorizeWithAiAction() {
 }
 
 const merchantCategory = authedAction(
-  z.object({ merchant: z.string().min(1).max(200), category: z.string().min(1).max(100), subcategory: z.string().max(100).nullable() }),
-  ({ merchant, category, subcategory }) => setMerchantCategory(merchant, category, subcategory),
+  z.object({
+    id: z.uuid(),
+    scope: z.enum(["merchant", "account", "one"]),
+    merchant: z.string().min(1).max(200),
+    category: z.string().min(1).max(100),
+    subcategory: z.string().max(100).nullable(),
+  }),
+  ({ id, scope, merchant, category, subcategory }, user) =>
+    scope === "merchant" ? setMerchantCategory(merchant, category, subcategory) : setTransactionCategory(as(user), id, scope, category, subcategory),
 );
 export async function setMerchantCategoryAction(form: FormData) {
   await merchantCategory({
+    id: form.get("id"),
+    scope: form.get("scope") ?? "merchant",
     merchant: form.get("merchant"),
     category: form.get("category"),
     subcategory: (form.get("subcategory") as string | null) || null,

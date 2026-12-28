@@ -6,7 +6,7 @@ import { db } from "@/core/db/client";
 import { HiddenAccountError, VIEWERS, canSeeOwner, visibleTo, type Viewer } from "./access";
 import { cardImagesConfigured, cardRedactNames, loadAccountImages, removeAccountImage, storeAccountImage } from "./accounts/images";
 import { CardPhotoError, addCardFromPhoto as addFromPhoto, type NewCardInput } from "./accounts/from-photo";
-import { categorizeUncategorized, setMerchantCategory } from "./ai/categorize";
+import { categorizeUncategorized, setMerchantCategory, setTransactionCategory } from "./ai/categorize";
 import { applyFilters, cashFlow, categoryBreakdown, rangeMonths, topMerchants, type OwnerFilter, type RangeKey } from "./analytics/compute";
 import { isIncome, loadCategoryFacts, loadMerchantFacts } from "./analytics/load";
 import {
@@ -127,7 +127,7 @@ export async function runScheduledSync(now = new Date()) {
 }
 
 
-export { categorizeUncategorized, setMerchantCategory };
+export { categorizeUncategorized, setMerchantCategory, setTransactionCategory };
 export { countsPeoplePayments, setCountsPeoplePayments } from "./ingest/people-payments";
 
 export async function syncStatus() {

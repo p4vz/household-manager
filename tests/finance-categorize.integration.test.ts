@@ -9,7 +9,7 @@ vi.mock("@/core/ai/run", () => ({ runStructured: (...a: unknown[]) => runStructu
 
 const { applyAccountSet } = await import("@/modules/finance/ingest/sync");
 const { categorizeTransactions } = await import("@/modules/finance/categorize/run");
-const { setMerchantCategory } = await import("@/modules/finance/ai/categorize");
+const { setMerchantCategory, setTransactionCategory } = await import("@/modules/finance/ai/categorize");
 const { learnRules } = await import("@/modules/finance/ingest/categorize");
 
 const now = new Date("2026-11-20T12:00:00Z");
@@ -81,5 +81,27 @@ describe("categorizing synced transactions", () => {
     await categorizeTransactions({ ai: false, now });
     const [row] = await db.select().from(financeTransactions).where(eq(financeTransactions.externalId, "t9"));
     expect(row.category).toBe("Business");
+  });
+
+  it("keeps one person's payments apart by account, and doesn't copy one person's category to another", async () => {
+    const [{ id: own }] = await db.insert(financeAccounts).values({ bankName: "Checking", owner: "user1", kind: "checking" }).returning();
+    const pay = (externalId: string, accountId: string, merchant: string, amount = -140) => ({
+      accountId, source: "simplefin" as const, externalId, postedDate: "2026-11-10", amount, description: merchant.toUpperCase(), merchant,
+    });
+    const [first] = await db.insert(financeTransactions).values(pay("z1", card, "Zelle To Doe Ann")).returning();
+    await setTransactionCategory("user1", first.id, "account", "Kids", "Activities");
+    await db.insert(financeTransactions).values([pay("z2", card, "Zelle To Doe Ann"), pay("z3", own, "Zelle To Doe Ann"), pay("z4", card, "Zelle To Roe Bob"), pay("z5", card, "Zelle To Doe Ann", -8500)]);
+    await categorizeTransactions({ ai: false, now });
+    const cat = async () => Object.fromEntries((await db.select().from(financeTransactions)).filter((r) => r.externalId.startsWith("z")).map((r) => [r.externalId, r.category]));
+    expect(await cat()).toEqual({ z1: "Kids", z2: "Kids", z3: null, z4: null, z5: "Kids" });
+    const rows = await db.select().from(financeTransactions);
+    await setTransactionCategory("user1", rows.find((r) => r.externalId === "z5")!.id, "one", "Gifts & Donations", null);
+    await setTransactionCategory("user1", rows.find((r) => r.externalId === "z3")!.id, "account", "Gifts & Donations", "Family support");
+    expect(await cat()).toEqual({ z1: "Kids", z2: "Kids", z3: "Gifts & Donations", z4: null, z5: "Gifts & Donations" });
+    // Raisa can't reach a transaction on Pavel's own account.
+    await expect(setTransactionCategory("user2", rows.find((r) => r.externalId === "z3")!.id, "one", "Kids", null)).rejects.toThrow("not found");
+    await setMerchantCategory("Zelle To Doe Ann", "Travel", null);
+    expect(new Set(Object.values(await cat()))).toEqual(new Set(["Travel", null]));
+    expect((await db.select().from(financeCategoryRules)).filter((r) => r.merchant.includes("doe ann"))).toHaveLength(1);
   });
 });
