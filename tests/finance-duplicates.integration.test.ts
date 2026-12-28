@@ -209,6 +209,32 @@ describe("possible double charges", () => {
     expect(row.status).toBe("fine");
   });
 
+  it("settles a pair that repeats monthly once two months were marked fine, unless one was disputed", async () => {
+    const [acct] = await db.insert(financeAccounts).values({ bankName: "Checking", kind: "checking", owner: "joint" }).returning();
+    const pair = async (date: string, amount: number) => {
+      const rows = await db
+        .insert(financeTransactions)
+        .values([1, 2].map((n) => ({
+          accountId: acct.id, source: "simplefin" as const, externalId: `${date}${amount}${n}`, postedDate: date, amount, description: "ERIE", merchant: "Erie Life Insurance",
+        })))
+        .returning({ id: financeTransactions.id });
+      return { firstId: rows[0].id, secondId: rows[1].id };
+    };
+    const run = async () => (await cleanUpDuplicates({ now: NOW })).doubleChargesFlagged;
+    await db.insert(financeDoubleCharges).values({ ...(await pair("2026-09-24", -15.53)), status: "fine" });
+    await pair("2026-10-26", -15.53);
+    expect(await run()).toBe(1); // One answer is not a pattern.
+    await finance.setDoubleChargeStatus("user1", (await finance.doubleCharges("user1"))[0].id, "fine");
+    await pair("2026-11-24", -15.53);
+    await pair("2026-11-24", -99);
+    expect(await run()).toBe(1);
+    expect((await finance.doubleCharges("user1")).map((d) => d.amount)).toEqual([-99]);
+
+    await db.update(financeDoubleCharges).set({ status: "disputed" });
+    await pair("2026-11-20", -15.53);
+    expect(await run()).toBe(1);
+  });
+
   it("lists same-day charges once, even if a later sync reads them the other way round", async () => {
     const [acct] = await db.insert(financeAccounts).values({ bankName: "Checking", kind: "checking", owner: "joint" }).returning();
     const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;

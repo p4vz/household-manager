@@ -42,7 +42,9 @@ const manual = (category: string, subcategory: string | null) => ({
   subcategory,
   categorySource: "manual" as const,
   categoryReason: null,
-  ...(TRANSFER_CATEGORY.test(category) ? { isTransfer: true } : {}),
+  // A person's category decides: a payment to a store card the app doesn't
+  // track ("Synchrony Credit Card" for the couch) is spending once it has one.
+  isTransfer: TRANSFER_CATEGORY.test(category),
 });
 
 async function saveRule(key: string, category: string, subcategory: string | null) {
