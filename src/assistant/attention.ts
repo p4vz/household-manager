@@ -13,6 +13,7 @@ import {
 import { listAssets, listOpenTasks } from "@/modules/maintenance/api";
 import { expiringDocuments, outstandingBookings } from "@/modules/trips/api";
 import { addDays } from "@/core/time/zoned";
+import { formatMoney } from "@/lib/utils";
 
 /**
  * The home page's "Needs attention" summary: one short list per area, built
@@ -50,6 +51,8 @@ export type AttentionGroup = {
 /** How far ahead "due soon" looks for each kind of deadline. */
 export const WINDOWS = { upkeepDays: 14, carMiles: 500, returnDays: 7, bonusDays: 30, tripDays: 30, documentDays: 180, calendarDays: 3 } as const;
 const PER_GROUP = 5;
+/** Lines the money card gives to double charges, so they don't push out the rest. */
+const MAX_DOUBLES = 3;
 
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
@@ -148,10 +151,21 @@ async function moneyGroup(viewer: Viewer, today: string, now: Date): Promise<Att
     doubleCharges(viewer, { statuses: ["open"] }),
   ]);
   const items: AttentionItem[] = [];
-  if (doubles.length > 0) {
+  // One line per pair, each opening its two transactions; a longer list opens on Finance.
+  const shownDoubles = doubles.length > MAX_DOUBLES ? doubles.slice(0, MAX_DOUBLES - 1) : doubles;
+  for (const d of shownDoubles) {
+    items.push({
+      key: `double-charge:${d.id}`,
+      title: `Possible double charge: ${d.merchant}`,
+      detail: `${formatMoney(Math.abs(d.amount), { cents: true })} twice, ${d.firstDate === d.secondDate ? d.firstDate : `${d.firstDate} and ${d.secondDate}`}`,
+      href: `/finance/double-charges/${d.id}`,
+      tone: "soon",
+    });
+  }
+  if (doubles.length > shownDoubles.length) {
     items.push({
       key: "double-charges",
-      title: `${plural(doubles.length, "possible double charge")} to check`,
+      title: `${doubles.length - shownDoubles.length} more possible double charges`,
       detail: "Same amount at the same place, twice within two days",
       href: "/finance#double-charges",
       tone: "soon",

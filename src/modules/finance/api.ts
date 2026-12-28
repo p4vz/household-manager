@@ -217,7 +217,7 @@ export async function dismissMirror(viewer: Viewer, id: string) {
   await db().update(financeAccounts).set({ mirrorOfId: null, mirrorDismissed: true }).where(eq(financeAccounts.id, id));
 }
 
-export { doubleCharges, setDoubleChargeStatus, type DoubleCharge } from "./review/double-charges";
+export { doubleChargeDetail, doubleCharges, setDoubleChargeStatus, type ChargeDetail, type DoubleCharge } from "./review/double-charges";
 
 export type AccountPatch = {
   displayName: string | null;
