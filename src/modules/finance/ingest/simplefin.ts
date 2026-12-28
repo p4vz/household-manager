@@ -74,7 +74,8 @@ const AccountSetSchema = z.object({
 export type SimplefinAccountSet = z.infer<typeof AccountSetSchema>;
 export type SimplefinAccount = z.infer<typeof AccountSchema>;
 
-export async function fetchAccounts(accessUrl: string, start: Date, end: Date): Promise<SimplefinAccountSet> {
+/** `accountIds` limits the answer to those SimpleFIN accounts (the parameter repeats). */
+export async function fetchAccounts(accessUrl: string, start: Date, end: Date, accountIds?: string[]): Promise<SimplefinAccountSet> {
   const base = new URL(accessUrl);
   const auth = Buffer.from(`${decodeURIComponent(base.username)}:${decodeURIComponent(base.password)}`).toString("base64");
   base.username = "";
@@ -83,6 +84,7 @@ export async function fetchAccounts(accessUrl: string, start: Date, end: Date): 
   url.searchParams.set("start-date", String(Math.floor(start.getTime() / 1000)));
   url.searchParams.set("end-date", String(Math.floor(end.getTime() / 1000)));
   url.searchParams.set("pending", "1");
+  for (const id of accountIds ?? []) url.searchParams.append("account", id);
 
   const res = await outboundFetch(url, { headers: { authorization: `Basic ${auth}` } });
   if (res.status === 403) throw new Error("SimpleFIN rejected the stored credentials. Reconnect the bank link.");

@@ -5,12 +5,11 @@ import { recordReviewAction, type TxnSnapshot } from "../review/log";
 import {
   financeAccounts,
   financeDoubleCharges,
-  financeReviewQuestions,
-  financeTransactionLinks,
   financeTransactions as t,
   type Owner,
 } from "../schema";
 import { kindsCompatible } from "./account-kind";
+import { carryOver } from "./carry-over";
 import { findDoubleCharges, isMirror, pairCopies, type CopyRow } from "./duplicates-core";
 
 export { findDoubleCharges, isMirror, pairCopies } from "./duplicates-core";
@@ -127,23 +126,7 @@ async function removeMirrorCopies(since: Date): Promise<number> {
       for (const p of pairs) {
         const keep = mainById.get(p.a)!;
         const drop = copyById.get(p.b)!;
-        // A person's category or notes on the copy win over an automatic one.
-        const carry: Partial<typeof t.$inferInsert> = {};
-        if (drop.categorySource === "manual" && keep.categorySource !== "manual") {
-          Object.assign(carry, { category: drop.category, subcategory: drop.subcategory, categorySource: "manual", categoryReason: null });
-        } else if (!keep.category && drop.category) {
-          Object.assign(carry, { category: drop.category, subcategory: drop.subcategory, categorySource: drop.categorySource, categoryReason: drop.categoryReason });
-        }
-        if (drop.notes && !keep.notes) carry.notes = drop.notes;
-        if (drop.isTransfer && !keep.isTransfer) carry.isTransfer = true;
-        if (Object.keys(carry).length) await tx.update(t).set(carry).where(eq(t.id, keep.id));
-        // Trip/upkeep links and review answers follow the charge, unless the main one has its own.
-        const links = await tx.select().from(financeTransactionLinks).where(eq(financeTransactionLinks.transactionId, drop.id));
-        for (const l of links) {
-          await tx.insert(financeTransactionLinks).values({ ...l, transactionId: keep.id }).onConflictDoNothing();
-        }
-        const [answer] = await tx.select().from(financeReviewQuestions).where(eq(financeReviewQuestions.transactionId, drop.id));
-        if (answer) await tx.insert(financeReviewQuestions).values({ ...answer, transactionId: keep.id }).onConflictDoNothing();
+        await carryOver(tx, keep, drop);
         await tx.delete(t).where(eq(t.id, drop.id));
         gone.push(drop);
       }

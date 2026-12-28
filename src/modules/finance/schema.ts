@@ -90,6 +90,12 @@ export const financeAccounts = pgTable(
     /** First date covered by SimpleFIN. CSV rows on/after it are skipped. */
     simplefinStartDate: date("simplefin_start_date"),
     /**
+     * When the bank's full history window was last read for this account.
+     * Null means the next sync asks for all of it: a newly added bank, or
+     * one whose connection was down longer than a normal sync looks back.
+     */
+    historyFetchedAt: timestamp("history_fetched_at", { withTimezone: true }),
+    /**
      * Some banks report one card twice through SimpleFIN, e.g. Wells Fargo
      * lists the Signify account and the card on it as two accounts with the
      * same charges a day apart. Such a copy points at the account it repeats;

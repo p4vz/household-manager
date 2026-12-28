@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { freshDb } from "./helpers/db";
 
@@ -46,12 +47,13 @@ async function runToEnd() {
   throw new Error("never finished");
 }
 
+let db: Awaited<ReturnType<typeof freshDb>>;
 beforeAll(async () => {
   vi.stubEnv("DOC_VAULT_KEY", Buffer.alloc(32, 9).toString("base64"));
   vi.stubEnv("AUTH_SECRET", "test-secret-test-secret-test-secret");
   vi.stubEnv("GOOGLE_CLIENT_ID", "cid");
   vi.stubEnv("GOOGLE_CLIENT_SECRET", "csecret");
-  await freshDb();
+  db = await freshDb();
   api = await import("@/modules/family/slideshow");
 });
 
@@ -162,6 +164,17 @@ describe("kitchen sleep slideshow", () => {
     picked = true;
     await runToEnd();
     expect(await api.slideshowPhotoIds()).toHaveLength(1);
+  });
+
+  it("keeps the order of photos added in the same instant", async () => {
+    await api.clearSlideshow();
+    // A coarse clock: every photo would get the same default created_at.
+    await db.execute(sql`alter table family_slideshow_photos alter column created_at set default '2026-01-01T00:00:00Z'`);
+    const added: string[] = [];
+    for (let i = 0; i < 12; i++) added.push(await api.addSlideshowUpload(JPEG));
+    expect(await api.slideshowPhotoIds()).toEqual(added);
+    const swapped = await api.addSlideshowUpload(JPEG, { replaceId: added[0] });
+    expect(await api.slideshowPhotoIds()).toEqual([swapped, ...added.slice(1)]);
   });
 
   it("can be emptied", async () => {
