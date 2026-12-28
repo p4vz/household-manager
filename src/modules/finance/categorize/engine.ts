@@ -1,3 +1,4 @@
+import { isPersonPayment } from "../ingest/merchant";
 import { detectRecurring } from "../subscriptions-detect";
 import type { AccountKind, CategorySource, Owner, SubscriptionCadence } from "../schema";
 
@@ -84,6 +85,12 @@ export function effectiveSource(row: { categorySource: CategorySource | null; so
 export function merchantKey(merchant: string): string {
   return merchant.trim().toLowerCase();
 }
+
+/** Key of a rule for one merchant on one account ("Zelle to a parent" means different things on different accounts). */
+export function accountRuleKey(merchant: string, accountId: string): string {
+  return `${merchantKey(merchant)}${ACCOUNT_RULE}${accountId}`;
+}
+export const ACCOUNT_RULE = " @account:";
 
 const STOPWORDS = new Set([
   "the", "and", "inc", "llc", "ltd", "corp", "co", "com", "www", "http", "https", "store", "stores", "shop",
@@ -181,6 +188,8 @@ export type Index = {
   byMerchant: Map<string, HistoryTxn[]>;
   byCore: Map<string, HistoryTxn[]>;
   rules: Map<string, Rule>;
+  /** Merchants with a rule for one account only. */
+  splitByAccount: Set<string>;
   /** "owner|merchantKey" -> cadence, from every charge (categorized or not). */
   recurring: Map<string, SubscriptionCadence>;
   /** Merchants the household marked "not a subscription". */
@@ -215,7 +224,8 @@ export function buildIndex(input: {
     if (!s.merchantKey) continue;
     (s.status === "ignored" ? notSubscriptions : subscriptions).add(s.merchantKey);
   }
-  return { byMerchant, byCore, rules: input.rules, recurring, notSubscriptions, subscriptions, expected: input.expected, today: input.today };
+  const splitByAccount = new Set([...input.rules.keys()].filter((k) => k.includes(ACCOUNT_RULE)).map((k) => k.split(ACCOUNT_RULE)[0]));
+  return { byMerchant, byCore, rules: input.rules, splitByAccount, recurring, notSubscriptions, subscriptions, expected: input.expected, today: input.today };
 }
 
 function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
@@ -241,8 +251,11 @@ export function decide(target: Target, index: Index, opts: { trustedOnly?: boole
   const today = dayNum(index.today);
 
   // 1. Past transactions from the same merchant (or one that looks like it).
-  const exact = (index.byMerchant.get(key) ?? []).filter((h) => h.id !== target.id);
-  const core = coreKey(target.merchant);
+  // With a rule for one account, what other accounts did says nothing.
+  const split = index.splitByAccount.has(key);
+  const exact = (index.byMerchant.get(key) ?? []).filter((h) => h.id !== target.id && (!split || h.accountId === target.accountId));
+  // Every Zelle payment starts with the same word: one person says nothing about another.
+  const core = isPersonPayment(`${target.description} ${target.merchant}`, target.amount) ? null : coreKey(target.merchant);
   const fuzzy = core ? (index.byCore.get(core) ?? []).filter((h) => h.id !== target.id && merchantKey(h.merchant) !== key) : [];
   let exactUsed = 0;
   let fuzzyUsed = 0;
@@ -276,7 +289,8 @@ export function decide(target: Target, index: Index, opts: { trustedOnly?: boole
   }
 
   // 2. A merchant rule (a manual correction counts most).
-  const rule = index.rules.get(key);
+  const general = index.rules.get(key);
+  const rule = index.rules.get(accountRuleKey(target.merchant, target.accountId)) ?? (split && general?.source !== "manual" ? undefined : general);
   if (rule && !(opts.trustedOnly && rule.source === "ai")) {
     vote(tally, rule.category, rule.subcategory, RULE_WEIGHT[rule.source]);
     if (rule.source === "manual") why.push("your rule for this merchant");

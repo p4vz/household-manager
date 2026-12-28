@@ -8,6 +8,17 @@ import { categorizeWithAiAction, peoplePaymentsAction, setMerchantCategoryAction
 /** Shown next to automatic categories; hover for why. */
 const SOURCE_LABEL: Partial<Record<string, string>> = { history: "from history", ai: "Claude" };
 
+/** Who a category applies to: some names (a relative, a big store) mean different things each time. */
+function ScopeSelect({ className }: { className: string }) {
+  return (
+    <select name="scope" defaultValue="merchant" aria-label="Apply to" className={`rounded border bg-transparent px-1 text-xs ${className}`}>
+      <option value="merchant">all from this merchant</option>
+      <option value="account">this account only</option>
+      <option value="one">just this one</option>
+    </select>
+  );
+}
+
 export default async function TransactionsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const { q } = await searchParams;
   const search = (typeof q === "string" ? q : "").slice(0, 100);
@@ -70,11 +81,13 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
               <span>{OWNER_LABELS[t.owner]}</span>
             </div>
             <form action={setMerchantCategoryAction} className="grid grid-cols-[1fr_1fr_auto] items-center gap-1.5">
+              <input type="hidden" name="id" value={t.id} />
               <input type="hidden" name="merchant" value={t.merchant} />
               <input name="category" list="categories" defaultValue={t.category ?? ""} placeholder="Uncategorized" required aria-label="Category"
                 className="h-8 min-w-0 rounded border bg-transparent px-1.5" />
               <input name="subcategory" defaultValue={t.subcategory ?? ""} placeholder="Subcategory" aria-label="Subcategory"
                 className="h-8 min-w-0 rounded border bg-transparent px-1.5" />
+              <ScopeSelect className="col-span-2 h-8" />
               <button className="px-1 text-xs underline">Save</button>
             </form>
           </li>
@@ -83,7 +96,7 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
       <div className="hidden overflow-x-auto md:block">
       <table className="w-full text-sm">
         <thead className="text-left text-muted-foreground">
-          <tr><th className="py-1">Date</th><th>Merchant</th><th>Category (applies to all from this merchant)</th><th>Account</th><th>Owner</th><th className="text-right">Amount</th></tr>
+          <tr><th className="py-1">Date</th><th>Merchant</th><th>Category</th><th>Account</th><th>Owner</th><th className="text-right">Amount</th></tr>
         </thead>
         <tbody>
           {rows.map((t) => (
@@ -92,11 +105,13 @@ export default async function TransactionsPage({ searchParams }: { searchParams:
               <td>{t.merchant}{t.pending ? <span className="ml-1 text-xs text-muted-foreground">pending</span> : null}</td>
               <td>
                 <form action={setMerchantCategoryAction} className="flex gap-1">
-                  <input type="hidden" name="merchant" value={t.merchant} />
+                  <input type="hidden" name="id" value={t.id} />
+              <input type="hidden" name="merchant" value={t.merchant} />
                   <input name="category" list="categories" defaultValue={t.category ?? ""} placeholder="Uncategorized" required
                     className="h-7 w-40 rounded border bg-transparent px-1" />
                   <input name="subcategory" defaultValue={t.subcategory ?? ""} placeholder="Subcategory"
                     className="h-7 w-32 rounded border bg-transparent px-1" />
+                  <ScopeSelect className="h-7 w-40" />
                   <button className="text-xs underline">Save</button>
                   {t.category && t.categorySource && SOURCE_LABEL[t.categorySource] ? (
                     <span className="self-center text-xs text-muted-foreground" title={t.categoryReason ?? undefined}>
