@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, max, min, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, min, or, sql, type SQL } from "drizzle-orm";
 import type { ModuleName } from "@/core/bus/events";
 import { aiConfigured } from "@/core/ai/keys";
 import { db } from "@/core/db/client";
@@ -291,7 +291,8 @@ export async function deleteAccountImage(viewer: Viewer, accountId: string) {
 
 // ---------- transactions ----------
 
-export async function listRecentTransactions(viewer: Viewer, limit = 100) {
+export async function listRecentTransactions(viewer: Viewer, limit = 100, search = "") {
+  const like = `%${search.trim().replace(/[\\%_]/g, "\\$&")}%`;
   return db()
     .select({
       id: financeTransactions.id,
@@ -312,7 +313,9 @@ export async function listRecentTransactions(viewer: Viewer, limit = 100) {
     })
     .from(financeTransactions)
     .innerJoin(financeAccounts, eq(financeTransactions.accountId, financeAccounts.id))
-    .where(visibleTo(viewer))
+    .where(
+      and(visibleTo(viewer), search.trim() ? or(ilike(financeTransactions.merchant, like), ilike(financeTransactions.description, like)) : undefined),
+    )
     .orderBy(desc(financeTransactions.postedDate))
     .limit(limit);
 }

@@ -8,10 +8,12 @@ import { categorizeWithAiAction, peoplePaymentsAction, setMerchantCategoryAction
 /** Shown next to automatic categories; hover for why. */
 const SOURCE_LABEL: Partial<Record<string, string>> = { history: "from history", ai: "Claude" };
 
-export default async function TransactionsPage() {
+export default async function TransactionsPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
+  const { q } = await searchParams;
+  const search = (typeof q === "string" ? q : "").slice(0, 100);
   const viewer = viewerFromLabel((await requireUserOrRedirect()).owner);
   const [rows, images, last4, countsPeople] = await Promise.all([
-    listRecentTransactions(viewer, 300),
+    listRecentTransactions(viewer, 300, search),
     visibleAccountImages(viewer),
     visibleAccountLast4(viewer),
     countsPeoplePayments(),
@@ -21,13 +23,18 @@ export default async function TransactionsPage() {
   return (
     <section className="space-y-4">
       <div className="flex items-center gap-4">
-        <h1 className="text-2xl font-semibold">Recent transactions</h1>
+        <h1 className="text-2xl font-semibold">{search ? `Transactions matching “${search}”` : "Recent transactions"}</h1>
         {uncategorized ? (
           <form action={categorizeWithAiAction} className="ml-auto">
             <Button size="sm" variant="outline">Categorize {uncategorized}+ (history, then Claude)</Button>
           </form>
         ) : null}
       </div>
+      <form className="flex gap-2 text-sm">
+        <input type="search" name="q" defaultValue={search} placeholder="Search by store or description" aria-label="Search transactions"
+          className="h-9 w-full max-w-sm rounded border bg-transparent px-2" />
+        <Button size="sm" variant="outline">Search</Button>
+      </form>
       <form action={peoplePaymentsAction} className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
         <input type="hidden" name="on" value={countsPeople ? "no" : "yes"} />
         <span>

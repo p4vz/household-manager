@@ -85,7 +85,9 @@ export async function proposeCategoriesAction() {
 }
 
 const Pair = z.object({ category: z.string().max(60).nullable(), subcategory: z.string().max(60).nullable() });
-const apply = authedAction(z.object({ rows: z.array(z.object({ from: Pair, to: Pair })).max(2000) }), async ({ rows }, user) =>
+// An old name can be any length: it is only matched, never written.
+const OldPair = z.object({ category: z.string().max(300).nullable(), subcategory: z.string().max(300).nullable() });
+const apply = authedAction(z.object({ rows: z.array(z.object({ from: OldPair, to: Pair })).max(2000) }), async ({ rows }, user) =>
   (await applyCategoryMapping(as(user), rows)).summary,
 );
 export async function applyCategoriesAction(form: FormData) {

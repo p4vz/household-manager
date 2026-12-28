@@ -1,7 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { db } from "@/core/db/client";
-import { categorizeTransactions } from "../categorize/run";
+import { TRANSFER_CATEGORY, categorizeTransactions } from "../categorize/run";
 import { ruleKey } from "../ingest/categorize";
 import { financeCategoryRules, financeTransactions as t } from "../schema";
 
@@ -46,6 +46,6 @@ export async function setMerchantCategory(merchant: string, category: string, su
     });
   await db()
     .update(t)
-    .set({ category, subcategory, categorySource: "manual", categoryReason: null })
+    .set({ category, subcategory, categorySource: "manual", categoryReason: null, ...(TRANSFER_CATEGORY.test(category) ? { isTransfer: true } : {}) })
     .where(eq(t.merchant, merchant));
 }

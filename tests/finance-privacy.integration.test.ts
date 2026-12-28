@@ -77,6 +77,10 @@ describe("private accounts in Finance", () => {
     expect(txPavel.map((t) => t.merchant)).not.toContain("Raisa Florist");
     const txRaisa = await api.listRecentTransactions("user2");
     expect(txRaisa.map((t) => t.merchant)).not.toContain("Pavel Bookshop");
+    // Search finds only what the member may see, and "%" is just a character.
+    expect([...new Set((await api.listRecentTransactions("user1", 100, "bookshop")).map((t) => t.merchant))]).toEqual(["Pavel Bookshop"]);
+    expect(await api.listRecentTransactions("user2", 100, "bookshop")).toEqual([]);
+    expect(await api.listRecentTransactions("user1", 100, "%")).toEqual([]);
 
     // Asking for the other member's slice returns nothing, even through drill-down.
     const drill = await api.drillDownTransactions("user2", { range: "3M", owner: "user1", accountIds: null }, today);
