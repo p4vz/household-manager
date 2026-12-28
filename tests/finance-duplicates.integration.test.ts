@@ -254,20 +254,22 @@ describe("Zelle and Venmo payments", () => {
       row("friend", -80, "ZELLE TO DOE SAM ON 11/20 REF # ABC", "Zelle Transfer"),
       row("venmo", -20, "VENMO PAYMENT", "Transfer to Venmo"),
       row("spouse", -500, "ZELLE TO ROE JANE ON 11/20 REF # DEF", "Zelle Transfer"),
+      row("sender", -30, "VENMO PAYMENT 261130 JANE ROE", "Transfer to Venmo"),
+      row("note", -75, "ZELLE TO RED LION PTA ON 11/05 REF # GHI JANE ROE", "Red Lion Transfer"),
       row("in", 60, "ZELLE FROM DOE SAM ON 11/20", "Zelle Transfer"),
       row("byhand", -70, "ZELLE TO DOE SAM ON 11/19", "Zelle Transfer", { category: "Transfer", categorySource: "manual" }),
       row("card", -400, "AMEX EPAYMENT", "American Express Credit Card"),
     ]);
     const spending = async () => (await db.select().from(financeTransactions)).filter((r) => !r.isTransfer).map((r) => r.externalId).sort();
     await applyPeoplePayments();
-    expect(await spending()).toEqual(["friend", "venmo"]);
+    expect(await spending()).toEqual(["friend", "note", "sender", "venmo"]);
     expect((await db.select().from(financeTransactions)).find((r) => r.externalId === "friend")?.merchant).toBe("Zelle To Doe Sam");
     await finance.setCountsPeoplePayments(false);
     expect(await spending()).toEqual([]);
     await applyPeoplePayments();
     expect(await spending()).toEqual([]);
     await finance.setCountsPeoplePayments(true);
-    expect(await spending()).toEqual(["friend", "venmo"]);
+    expect(await spending()).toEqual(["friend", "note", "sender", "venmo"]);
     vi.unstubAllEnvs();
   });
 });

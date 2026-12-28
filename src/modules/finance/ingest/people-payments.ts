@@ -18,9 +18,15 @@ export async function countsPeoplePayments(): Promise<boolean> {
   return (await getSetting(KEY)) !== "transfer";
 }
 
-/** Money to Pavel or Raisa: every word of the legal name is in the bank's text, in any order. */
+/**
+ * Money to Pavel or Raisa: every word of the legal name is in "Zelle to …", in
+ * any order. Only the recipient counts: banks also print the sender's own name
+ * on Venmo payments, and in the note after the reference.
+ */
 export function toHousehold(text: string, names: readonly string[]): boolean {
-  const words = new Set(text.toLowerCase().split(/[^\p{L}]+/u));
+  const recipient = /\bzelle\s+(?:payment\s+|transfer\s+)?to\s+(.+?)(?=\s+(?:on|ref|for)\b|\s*[#\d]|$)/i.exec(text)?.[1];
+  if (!recipient) return false;
+  const words = new Set(recipient.toLowerCase().split(/[^\p{L}]+/u));
   return names.some((n) => {
     const parts = n.split("=")[0].toLowerCase().split(/\s+/).filter(Boolean);
     return parts.length > 1 && parts.every((p) => words.has(p));
