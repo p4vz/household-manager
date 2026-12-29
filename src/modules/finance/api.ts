@@ -692,6 +692,8 @@ export {
   removeDuplicateCopies,
   renameAccountForReview,
   deactivateAccountForReview,
+  keepImportSeparate,
+  settleMissingHistory,
   type ReconcileReport,
   type ImportedMatch,
   type DuplicatePair,

@@ -51,6 +51,7 @@ async function pairsInUse(viewer: Viewer) {
       category: t.category,
       subcategory: t.subcategory,
       count: sql<number>`count(*)::int`,
+      transfers: sql<number>`count(*) filter (where ${t.isTransfer})::int`,
       total: sql<number>`coalesce(sum(${t.amount}), 0)::float`,
     })
     .from(t)
@@ -83,7 +84,8 @@ export async function categoryReview(viewer: Viewer): Promise<{ rows: CategoryRe
   const rows: CategoryReviewRow[] = [];
   for (const p of pairs) {
     if (!p.category) {
-      uncategorized += p.count;
+      // A transfer needs no category, and the Categorize button skips them.
+      uncategorized += p.count - p.transfers;
       continue;
     }
     const from = { category: p.category, subcategory: p.subcategory };

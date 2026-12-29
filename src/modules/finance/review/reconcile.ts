@@ -1,12 +1,13 @@
 import "server-only";
 import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/core/db/client";
+import { setSetting } from "@/core/settings/store";
 import { canSeeOwner, HiddenAccountError, visibleTo, type Viewer } from "../access";
 import { accountFamily, guessAccountKind, kindsCompatible, suggestedAccountKind } from "../ingest/account-kind";
 import { refreshGuessedKinds } from "../ingest/kinds";
 import { cleanTypedName } from "../ingest/redact";
 import { ACCOUNT_KIND_LABELS, financeAccounts, financeTransactions as t, type AccountKind, type Owner } from "../schema";
-import { recordReviewAction, type TxnSnapshot } from "./log";
+import { recordReviewAction, SETTLED_KEY, settledKeys, type TxnSnapshot } from "./log";
 
 /**
  * Step 1 of the Finance review: are the imports and the bank feed telling one
@@ -126,6 +127,8 @@ export type CoverageNote = {
   text: string;
   /** Offer "Mark inactive" next to the note. */
   offerDeactivate?: boolean;
+  /** Missing history a person can say is fine: what "This is fine" remembers. */
+  settleKeys?: string[];
 };
 
 export type ReconcileReport = {
@@ -135,6 +138,37 @@ export type ReconcileReport = {
   names: NameFix[];
   coverage: CoverageNote[];
 };
+
+/**
+ * Things a person said are fine as they are: an import that belongs to no
+ * bank account, or a stretch with no transactions. Remembered per account
+ * and per month (or per gap), so a new gap still gets asked about.
+ */
+const importKey = (id: string) => `${id}|import`;
+const gapKey = (id: string, from: string, to: string) => `${id}|gap|${from}|${to}`;
+const monthKey = (id: string, month: string) => `${id}|month|${month}`;
+const SETTLE_KEY_SHAPE = /^[0-9a-f-]{36}\|(import|gap\|\d{4}-\d{2}-\d{2}\|\d{4}-\d{2}-\d{2}|month\|\d{4}-\d{2})$/;
+
+/** "Keep separate": this import has no bank account to join, so stop asking. */
+export async function keepImportSeparate(viewer: Viewer, id: string) {
+  return settleForReview(viewer, id, [importKey(id)], (name) => `Keeping "${name}" as its own account`);
+}
+
+/** "This is fine": the account really had nothing in that stretch. */
+export async function settleMissingHistory(viewer: Viewer, id: string, keys: string[]) {
+  return settleForReview(viewer, id, keys, (name) => `Marked the missing months on "${name}" as fine`);
+}
+
+async function settleForReview(viewer: Viewer, id: string, keys: string[], say: (name: string) => string) {
+  const a = await visibleAccount(viewer, id);
+  const before = await settledKeys();
+  const added = [...new Set(keys)].filter((k) => k.startsWith(`${id}|`) && SETTLE_KEY_SHAPE.test(k) && !before.has(k));
+  if (!added.length) return { summary: "Already settled" };
+  await setSetting(SETTLED_KEY, [...before, ...added]);
+  const summary = say(nameOf(a));
+  await recordReviewAction(viewer, "settle", summary, { keys: added });
+  return { summary };
+}
 
 type Stats = { accountId: string; source: "simplefin" | "csv"; count: number; first: string; last: string };
 
@@ -229,9 +263,11 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
   const today = isoDay(now);
   const linked = accounts.filter((a) => a.simplefinId);
 
+  const settled = await settledKeys();
+
   const imported: ImportedMatch[] = [];
   for (const a of accounts) {
-    if (a.simplefinId || !a.active) continue;
+    if (a.simplefinId || !a.active || settled.has(importKey(a.id))) continue;
     const csv = statOf(a.id, "csv");
     if (!csv || statOf(a.id, "simplefin")) continue;
     // An untyped import is judged by what its name says it is.
@@ -266,7 +302,7 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
   }
 
   const names: NameFix[] = [];
-  for (const a of accounts) {
+  for (const a of accounts.filter((x) => x.active)) {
     const current = nameOf(a);
     const suggested = tidyAccountName(current);
     const suggestedKind = suggestedAccountKind(a.kind, `${current} ${a.officialName ?? ""}`, a.bankName);
@@ -296,6 +332,9 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
     const bank = statOf(a.id, "simplefin");
     const csv = statOf(a.id, "csv");
     const name = nameOf(a);
+    // The stretch between the import and bank sync, said once per account
+    // together with any other empty months.
+    let gap: { from: string; to: string } | null = null;
     if (a.simplefinId && a.active) {
       if (!a.balanceDate || now.getTime() - a.balanceDate.getTime() > STALE_BALANCE_DAYS * DAY) {
         coverage.push({
@@ -308,14 +347,7 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
         });
       }
       const start = a.simplefinStartDate ?? bank?.first ?? null;
-      if (start && csv && days(csv.last, start) > HANDOFF_GAP_DAYS) {
-        coverage.push({
-          accountId: a.id,
-          account: name,
-          level: "warn",
-          text: `No transactions between ${csv.last} (end of the imported history) and ${start} (start of bank sync). Export that range from Simplifi and import it.`,
-        });
-      }
+      if (start && csv && days(csv.last, start) > HANDOFF_GAP_DAYS) gap = { from: csv.last, to: start };
       if (start && !csv && !imported.some((m) => m.suggestedIntoId === a.id)) {
         coverage.push({
           accountId: a.id,
@@ -340,16 +372,30 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
     const first = [bank?.first, csv?.first].filter(Boolean).sort()[0];
     const last = [bank?.last, csv?.last].filter(Boolean).sort().at(-1);
     const total = (bank?.count ?? 0) + (csv?.count ?? 0);
-    if (first && last && total >= 30 && a.kind !== "loan" && a.kind !== "investment" && a.kind !== "savings") {
-      const empty = await emptyMonths(a.id, first, last);
-      if (empty.length) {
-        coverage.push({
-          accountId: a.id,
-          account: name,
-          level: "warn",
-          text: `No transactions in ${empty.length > 6 ? `${empty.slice(0, 6).join(", ")} and ${empty.length - 6} more months` : empty.join(", ")}. A missing export, or the card sat unused?`,
-        });
+    if (!a.active) continue;
+    const openGap = gap && !settled.has(gapKey(a.id, gap.from, gap.to)) ? gap : null;
+    const empty =
+      first && last && total >= 30 && a.kind !== "loan" && a.kind !== "investment" && a.kind !== "savings"
+        ? (await emptyMonths(a.id, first, last)).filter(
+            (m) => !settled.has(monthKey(a.id, m)) && !(gap && m >= gap.from.slice(0, 7) && m <= gap.to.slice(0, 7)),
+          )
+        : [];
+    if (openGap || empty.length) {
+      const text: string[] = [];
+      if (openGap) {
+        text.push(`No transactions between ${openGap.from} (end of the imported history) and ${openGap.to} (start of bank sync). Export that range from Simplifi and import it.`);
       }
+      if (empty.length) {
+        const list = empty.length > 6 ? `${empty.slice(0, 6).join(", ")} and ${empty.length - 6} more months` : empty.join(", ");
+        text.push(`${openGap ? "Also nothing" : "No transactions"} in ${list}. A missing export, or the card sat unused?`);
+      }
+      coverage.push({
+        accountId: a.id,
+        account: name,
+        level: "warn",
+        text: text.join(" "),
+        settleKeys: [...(openGap ? [gapKey(a.id, openGap.from, openGap.to)] : []), ...empty.map((m) => monthKey(a.id, m))],
+      });
     }
   }
 

@@ -20,6 +20,8 @@ import {
   applyCategoriesAction,
   categorizeUncategorizedAction,
   deactivateAccountAction,
+  keepSeparateAction,
+  settleMissingAction,
   mergeAccountAction,
   proposeCategoriesAction,
   removeDuplicatesAction,
@@ -151,6 +153,17 @@ export function ReviewView(d: ReviewData) {
                     </SubmitButton>
                   </MergeTarget>
                 </form>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span>No bank account it belongs to?</span>
+                  <form action={keepSeparateAction}>
+                    <input type="hidden" name="id" value={a.accountId} />
+                    <SubmitButton className={quiet}>Keep separate</SubmitButton>
+                  </form>
+                  <form action={deactivateAccountAction}>
+                    <input type="hidden" name="id" value={a.accountId} />
+                    <SubmitButton className={quiet}>It&apos;s closed, mark inactive</SubmitButton>
+                  </form>
+                </div>
               </Item>
             ))}
           </Group>
@@ -251,6 +264,15 @@ export function ReviewView(d: ReviewData) {
                     <span className="text-muted-foreground"> · </span>
                     {c.text}
                   </p>
+                  {c.settleKeys && (
+                    <form action={settleMissingAction}>
+                      <input type="hidden" name="id" value={c.accountId} />
+                      {c.settleKeys.map((k) => (
+                        <input key={k} type="hidden" name="key" value={k} />
+                      ))}
+                      <SubmitButton className={button}>This is fine</SubmitButton>
+                    </form>
+                  )}
                   {c.offerDeactivate && (
                     <form action={deactivateAccountAction}>
                       <input type="hidden" name="id" value={c.accountId} />
