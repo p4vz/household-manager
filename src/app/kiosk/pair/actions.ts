@@ -4,10 +4,10 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { authedAction } from "@/core/actions/authed-action";
-import { signOut } from "@/core/auth/config";
+import { signIn, signOut } from "@/core/auth/config";
 import { hasAdultPin } from "@/core/kiosk/adult";
-import { currentKioskDevice, pairDeviceForMember, redeemPairingCode } from "@/core/kiosk/devices";
-import { KIOSK_COOKIE, KIOSK_COOKIE_MAX_AGE, KIOSK_LOCK_COOKIE } from "@/core/kiosk/pairing";
+import { currentKioskDevice, pairDeviceForMember, redeemPairingCode, setKioskCookies } from "@/core/kiosk/devices";
+import { KIOSK_COOKIE, KIOSK_LOCK_COOKIE } from "@/core/kiosk/pairing";
 import { rateLimit } from "@/core/net/rate-limit";
 
 /**
@@ -32,17 +32,8 @@ export async function pairKioskAction(_prev: PairState, form: FormData): Promise
   const token = await redeemPairingCode(parsed.data.code, parsed.data.name ?? "Kitchen screen");
   if (!token) return { error: "That code is wrong, used or expired. Make a new one in Settings." };
 
-  await setKioskCookie(token);
+  await setKioskCookies(token);
   redirect("/kiosk");
-}
-
-/** The device cookie (rides on /kiosk only) and the lock that keeps this browser on /kiosk. */
-async function setKioskCookie(token: string) {
-  const jar = await cookies();
-  const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict" as const, maxAge: KIOSK_COOKIE_MAX_AGE };
-  jar.set(KIOSK_COOKIE, token, { ...base, path: "/kiosk" });
-  // Lax, so it still rides on a link opened from another app.
-  jar.set(KIOSK_LOCK_COOKIE, "1", { ...base, sameSite: "lax", path: "/" });
 }
 
 /**
@@ -55,7 +46,7 @@ async function setKioskCookie(token: string) {
 export const enterKitchenModeAction = authedAction(z.object({}), async (_input, user): Promise<{ error: string | null }> => {
   if (!(await hasAdultPin())) return { error: "Set an adult PIN in Settings first: leaving kitchen mode needs it." };
   const token = await pairDeviceForMember(user.owner, "Kitchen screen");
-  await setKioskCookie(token);
+  await setKioskCookies(token);
   await signOut({ redirect: false });
   return { error: null };
 });
@@ -68,8 +59,25 @@ export const enterKitchenModeAction = authedAction(z.object({}), async (_input, 
  */
 export async function clearUnpairedScreenAction(): Promise<void> {
   if (await currentKioskDevice()) return;
+  await dropKioskCookies();
+  redirect("/signin");
+}
+
+/**
+ * "Sign in with Google" on the pairing page, for the kitchen screen's own
+ * account (core/kiosk/account.ts). Open to anyone, like /signin: who gets in
+ * is decided in the Auth.js signIn callback. Drops the lock of a screen that
+ * was unpaired, which would refuse Google's answer; a working pairing is
+ * left alone.
+ */
+export async function signInKitchenAccountAction(): Promise<void> {
+  if (await currentKioskDevice()) return;
+  await dropKioskCookies();
+  await signIn("google", { redirectTo: "/kiosk" });
+}
+
+async function dropKioskCookies() {
   const jar = await cookies();
   jar.delete({ name: KIOSK_COOKIE, path: "/kiosk" });
   jar.delete({ name: KIOSK_LOCK_COOKIE, path: "/" });
-  redirect("/signin");
 }

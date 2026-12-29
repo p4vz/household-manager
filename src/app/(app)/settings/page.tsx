@@ -9,10 +9,12 @@ import { listConnections } from "@/core/oauth/server";
 import { memberDisplayName } from "@/core/auth/display-name";
 import { AssistantRule, PermissionCheckboxes } from "@/components/assistant-permissions";
 import { AdultPinForm } from "@/components/adult-pin-form";
+import { KioskAccountForm } from "@/components/kiosk-account-form";
 import { KioskPairingCode } from "@/components/kiosk-pairing";
 import { hasAdultPin } from "@/core/kiosk/adult";
 import { AppUpdatePanel } from "@/components/pwa/app-update-panel";
 import { InstallAppButton } from "@/components/pwa/install-app-button";
+import { getKioskAccount } from "@/core/kiosk/account";
 import { listKioskDevices } from "@/core/kiosk/devices";
 import { BankSyncSettings, type BankSyncView } from "@/modules/finance/ui/bank-sync-settings";
 import { householdTimeZone, syncStatus } from "@/modules/finance/api";
@@ -54,6 +56,8 @@ import {
   disconnectAllAssistantsAction,
   disconnectAssistantAction,
   makeKioskPairingCodeAction,
+  setKioskAccountAction,
+  removeKioskAccountAction,
   setAdultPinAction,
   removeApiKeyAction,
   saveAiSettingsAction,
@@ -104,6 +108,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
   const connections = mcp ? await listConnections() : [];
   const kiosks = await listKioskDevices();
   const pinSet = await hasAdultPin();
+  const kioskAccount = await getKioskAccount();
   const keys = await allApiKeyStatus();
   const bank = await syncStatus();
   const lastRun = bank.runs[0];
@@ -226,6 +231,14 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                 change events and add returns. No finance, trips, settings or Ask Claude, ever.
               </p>
               <KioskPairingCode make={makeKioskPairingCodeAction.bind(null, {})} />
+              <div className="space-y-2 border-t pt-3">
+                <h3 className="font-medium">Kitchen Google account</h3>
+                <p className="text-sm opacity-80">
+                  The Google account the wall phone runs on. Signing in with it opens the kitchen screen and nothing else: no finance,
+                  trips or settings. Removing it here unpairs the screens that signed in with it.
+                </p>
+                <KioskAccountForm key={kioskAccount ?? ""} account={kioskAccount} save={setKioskAccountAction} remove={removeKioskAccountAction.bind(null, {})} />
+              </div>
               <div className="space-y-2 border-t pt-3">
                 <h3 className="font-medium">Adult PIN</h3>
                 <p className="text-sm opacity-80">

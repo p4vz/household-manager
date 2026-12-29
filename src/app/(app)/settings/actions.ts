@@ -8,6 +8,7 @@ import { AiSettingsSchema } from "@/core/ai/settings";
 import { getAiSettings, saveAiSettings } from "@/core/ai/store";
 import { z } from "zod";
 import { WeakPinError, setAdultPin } from "@/core/kiosk/adult";
+import { KioskAccountError, removeKioskAccount, setKioskAccount } from "@/core/kiosk/account";
 import { createPairingCode, revokeKioskDevice } from "@/core/kiosk/devices";
 import { formatPairingCode } from "@/core/kiosk/pairing";
 import { revokeAllConnections, revokeConnection, setConnectionPermissions } from "@/core/oauth/server";
@@ -149,6 +150,26 @@ export const setAdultPinAction = authedAction(
     return { error: null };
   },
 );
+
+/** The Google account the wall phone runs on: opens the kitchen screen, never the app (core/kiosk/account.ts). */
+export const setKioskAccountAction = authedAction(z.object({ email: z.string().max(200) }), async ({ email }): Promise<{ error: string | null }> => {
+  const parsed = z.email().safeParse(email.trim());
+  if (!parsed.success) return { error: "That doesn't look like an email address." };
+  try {
+    await setKioskAccount(parsed.data);
+  } catch (err) {
+    if (err instanceof KioskAccountError) return { error: err.message };
+    throw err;
+  }
+  revalidatePath("/settings");
+  return { error: null };
+});
+
+export const removeKioskAccountAction = authedAction(z.object({}), async (): Promise<{ error: string | null }> => {
+  await removeKioskAccount();
+  revalidatePath("/settings");
+  return { error: null };
+});
 
 const unpair = authedAction(z.object({ id: z.uuid() }), async ({ id }) => {
   await revokeKioskDevice(id);

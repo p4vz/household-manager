@@ -23,10 +23,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     }),
   ],
   callbacks: {
-    signIn({ account, profile }) {
+    async signIn({ account, profile }) {
       if (account?.provider !== "google") return false;
       if (profile?.email_verified !== true) return false;
-      return isAllowedEmail(profile?.email, allowlist());
+      if (isAllowedEmail(profile?.email, allowlist())) return true;
+      // The kitchen screen's own account: pairs this browser as a kitchen
+      // screen. Returning a URL ends the sign-in here, so no session is made.
+      // Loaded on demand: the proxy imports this file too.
+      const { KIOSK_OPENING_URL, pairIfKioskAccount } = await import("@/core/kiosk/account");
+      return (await pairIfKioskAccount(profile?.email)) ? KIOSK_OPENING_URL : false;
     },
     jwt({ token }) {
       // A removed address loses access on its next request.
