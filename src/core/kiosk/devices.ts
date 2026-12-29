@@ -5,6 +5,8 @@ import { db } from "@/core/db/client";
 import { coreKioskDevices, coreKioskPairingCodes } from "@/core/db/core-schema";
 import {
   KIOSK_COOKIE,
+  KIOSK_COOKIE_MAX_AGE,
+  KIOSK_LOCK_COOKIE,
   PAIRING_TTL_MS,
   isTokenShaped,
   newDeviceToken,
@@ -72,7 +74,8 @@ export async function redeemPairingCode(raw: string, deviceName: string, now = n
 /**
  * One-tap pairing: a signed-in member pairs the screen they are standing at,
  * with no code to type. Same device token and limits as a redeemed code.
- * Only called from a member-only action (pairThisScreenAction).
+ * Only called from a member-only action (enterKitchenModeAction) and for the
+ * kitchen screen's own Google account (account.ts).
  */
 export async function pairDeviceForMember(createdBy: string, deviceName: string): Promise<string> {
   const token = newDeviceToken();
@@ -80,6 +83,15 @@ export async function pairDeviceForMember(createdBy: string, deviceName: string)
     .insert(coreKioskDevices)
     .values({ name: deviceName.trim().slice(0, 60) || "Kitchen screen", tokenHash: sha256(token), createdBy });
   return token;
+}
+
+/** The device cookie (rides on /kiosk only) and the lock that keeps this browser on /kiosk. */
+export async function setKioskCookies(token: string): Promise<void> {
+  const jar = await cookies();
+  const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict" as const, maxAge: KIOSK_COOKIE_MAX_AGE };
+  jar.set(KIOSK_COOKIE, token, { ...base, path: "/kiosk" });
+  // Lax, so it still rides on a link opened from another app.
+  jar.set(KIOSK_LOCK_COOKIE, "1", { ...base, sameSite: "lax", path: "/" });
 }
 
 export async function verifyDeviceToken(token: string | undefined, now = new Date()): Promise<KioskDevice | null> {
