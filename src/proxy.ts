@@ -2,7 +2,7 @@ import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server
 import { auth } from "@/core/auth/config";
 import { isAllowedEmail, parseAllowlist } from "@/core/auth/allowlist";
 import { CONSENT_PATH, KIOSK_PAIR_PATH, KIOSK_PATH, PWA_FILES, isAssistantPath, isCronPath, isKioskPath, isPublicPath } from "@/core/auth/public-paths";
-import { KIOSK_COOKIE, KIOSK_COOKIE_MAX_AGE, KIOSK_LOCK_COOKIE, isTokenShaped } from "@/core/kiosk/pairing";
+import { KIOSK_COOKIE, KIOSK_LOCK_COOKIE, isTokenShaped, kioskCookieOptions } from "@/core/kiosk/pairing";
 import { OCR_ASSET_PREFIX, contentSecurityPolicy, createNonce, ocrAssetPolicy } from "@/core/security/csp";
 
 const CSP = "Content-Security-Policy";
@@ -40,6 +40,13 @@ function kioskLocked(req: NextRequest, policy: string): NextResponse {
     url.search = "";
     res = NextResponse.redirect(url);
   }
+  // Each time the screen is opened its device cookie is written again: that
+  // turns the older SameSite=Strict one into Lax (see kioskCookieOptions) and
+  // starts its year over. Page opens only, so it never races leaving kitchen mode.
+  const token = req.cookies.get(KIOSK_COOKIE)?.value;
+  if (pathname === KIOSK_PATH && req.method === "GET" && req.headers.get("sec-fetch-dest") === "document" && isTokenShaped(token)) {
+    res.cookies.set(KIOSK_COOKIE, token, kioskCookieOptions("/kiosk"));
+  }
   for (const c of req.cookies.getAll()) if (SESSION_COOKIE.test(c.name)) res.cookies.delete(c.name);
   return res;
 }
@@ -57,13 +64,7 @@ const gate = (policy: string) =>
     // A screen paired before the lock existed gets it on its next visit.
     if (isKioskPath(pathname) && isTokenShaped(req.cookies.get(KIOSK_COOKIE)?.value)) {
       const res = kioskLocked(req, policy);
-      res.cookies.set(KIOSK_LOCK_COOKIE, "1", {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: "/",
-        maxAge: KIOSK_COOKIE_MAX_AGE,
-      });
+      res.cookies.set(KIOSK_LOCK_COOKIE, "1", kioskCookieOptions("/"));
       return res;
     }
 

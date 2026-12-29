@@ -122,14 +122,17 @@ account of a member. Pavel chose a paired device token (2026-11-23):
   device token and lock as a code would, and returns a URL, which ends the
   sign-in before any session is made. So it reaches only what a paired screen
   reaches, with adult mode still behind the PIN. It lands on
-  `/kiosk/pair?opening=1`, which opens `/kiosk` itself because the `Strict`
-  device cookie doesn't ride on a redirect from Google. Removing or changing
+  `/kiosk/pair?opening=1`, which then opens `/kiosk` from our own origin. Removing or changing
   the address unpairs every screen it opened. Risk accepted: whoever can sign
   in to that Google account can open the kitchen screen on another device,
   so it needs its own strong password and 2-step verification.
 - **Device token.** Pairing sets a 256-bit random token as the `hm_kiosk`
-  cookie: httpOnly, `Secure` in production, `SameSite=Strict`, path
-  `/kiosk`, one year. The database keeps only its SHA-256 hash
+  cookie: httpOnly, `Secure` in production, `SameSite=Lax`, path
+  `/kiosk`, one year from the last time the screen was opened. It was
+  `Strict` until 2026-12-29, but Android withholds `Strict` cookies when
+  the home screen launches the app, so a restarted phone looked unpaired.
+  `Lax` is still never sent with another site's POST, and Next.js checks
+  the origin of every Server Action. The database keeps only its SHA-256 hash
   (`core_kiosk_devices`). Settings lists paired screens with "Unpair",
   which revokes the token on its next request.
 - **Locked to the kiosk.** Pairing also sets `hm_kiosk_lock` (path `/`,

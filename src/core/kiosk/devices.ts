@@ -5,10 +5,10 @@ import { db } from "@/core/db/client";
 import { coreKioskDevices, coreKioskPairingCodes } from "@/core/db/core-schema";
 import {
   KIOSK_COOKIE,
-  KIOSK_COOKIE_MAX_AGE,
   KIOSK_LOCK_COOKIE,
   PAIRING_TTL_MS,
   isTokenShaped,
+  kioskCookieOptions,
   newDeviceToken,
   newPairingCode,
   normalizePairingCode,
@@ -88,10 +88,8 @@ export async function pairDeviceForMember(createdBy: string, deviceName: string)
 /** The device cookie (rides on /kiosk only) and the lock that keeps this browser on /kiosk. */
 export async function setKioskCookies(token: string): Promise<void> {
   const jar = await cookies();
-  const base = { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict" as const, maxAge: KIOSK_COOKIE_MAX_AGE };
-  jar.set(KIOSK_COOKIE, token, { ...base, path: "/kiosk" });
-  // Lax, so it still rides on a link opened from another app.
-  jar.set(KIOSK_LOCK_COOKIE, "1", { ...base, sameSite: "lax", path: "/" });
+  jar.set(KIOSK_COOKIE, token, kioskCookieOptions("/kiosk"));
+  jar.set(KIOSK_LOCK_COOKIE, "1", kioskCookieOptions("/"));
 }
 
 export async function verifyDeviceToken(token: string | undefined, now = new Date()): Promise<KioskDevice | null> {
@@ -111,6 +109,11 @@ export async function verifyDeviceToken(token: string | undefined, now = new Dat
 export async function currentKioskDevice(): Promise<KioskDevice | null> {
   const jar = await cookies();
   return verifyDeviceToken(jar.get(KIOSK_COOKIE)?.value);
+}
+
+/** Whether this request carried a device cookie at all, working or not. */
+export async function hasDeviceCookie(): Promise<boolean> {
+  return isTokenShaped((await cookies()).get(KIOSK_COOKIE)?.value);
 }
 
 export async function listKioskDevices() {
