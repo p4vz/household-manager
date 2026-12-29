@@ -81,9 +81,10 @@ const ADULT_ACTIONS: Record<string, string> = {
 };
 /**
  * Public by design: the rate-limited code exchange that pairs a screen, and
- * clearing an unpaired screen (does nothing while the pairing works; tested below).
+ * clearing an unpaired screen or signing in with the kitchen Google account
+ * (both do nothing while the pairing works; tested below).
  */
-const PUBLIC = new Set(["app/kiosk/pair/actions.ts:pairKioskAction", "app/kiosk/pair/actions.ts:clearUnpairedScreenAction"]);
+const PUBLIC = new Set(["app/kiosk/pair/actions.ts:pairKioskAction", "app/kiosk/pair/actions.ts:clearUnpairedScreenAction", "app/kiosk/pair/actions.ts:signInKitchenAccountAction"]);
 
 function refusal(err: unknown): string | null {
   if (!(err instanceof Error)) return null;
@@ -158,6 +159,10 @@ describe("kid-proof kitchen screen", () => {
   it("clearing an unpaired screen does nothing while its pairing works", async () => {
     const { clearUnpairedScreenAction } = await import("@/app/kiosk/pair/actions");
     await expect(clearUnpairedScreenAction()).resolves.toBeUndefined();
+    const { signInKitchenAccountAction } = await import("@/app/kiosk/pair/actions");
+    const { signIn } = await import("@/core/auth/config");
+    await expect(signInKitchenAccountAction()).resolves.toBeUndefined();
+    expect(signIn).not.toHaveBeenCalled();
   });
 
   it("adult mode lets the screen past the adult check, and only until it runs out", async () => {

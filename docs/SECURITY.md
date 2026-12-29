@@ -13,7 +13,8 @@ update here and in the tests that enforce it.
   full address (no domains, no `+` aliases) and Google must report the
   address as verified.
 - The allowlist is checked at every layer:
-  1. Auth.js `signIn` callback refuses the sign-in.
+  1. Auth.js `signIn` callback refuses the sign-in (the kitchen screen's
+     own account is paired as a screen and gets no session; see "Kitchen kiosk").
   2. Auth.js `jwt` callback drops an existing session whose address is no
      longer listed, on its next request.
   3. `src/proxy.ts` refuses every request without an allowlisted session
@@ -29,7 +30,7 @@ update here and in the tests that enforce it.
 | Path | Who | How it is protected |
 | --- | --- | --- |
 | `/signin` | anyone | shows the Google button, nothing else |
-| `/kiosk/pair` | anyone | a code box; its one action trades a one-time pairing code for a kiosk cookie (see "Kitchen kiosk"). Also `clearUnpairedScreenAction`, which clears kiosk cookies only when the pairing no longer works |
+| `/kiosk/pair` | anyone | a code box; its one action trades a one-time pairing code for a kiosk cookie (see "Kitchen kiosk"). With a kitchen Google account set, also a Google sign-in button (`signInKitchenAccountAction`; same callback checks as `/signin`). Also `clearUnpairedScreenAction`, which clears kiosk cookies only when the pairing no longer works |
 | `/kiosk` | a paired kiosk device | device token checked against the database by the page and every kiosk action, with an ability check (kid-safe, or adult mode by PIN). A member without a pairing sees only "Make this the kitchen screen". A browser in kitchen mode can reach nothing else |
 | `/api/auth/*` | anyone | Auth.js OAuth flow; allowlist enforced in callbacks |
 | `/manifest.webmanifest`, `/kiosk.webmanifest`, `/sw.js`, `/offline.html`, `/kiosk-offline.html`, `/icons/*` | anyone | static PWA files with no household data; the service worker caches only these and Next.js build files, never pages or data |
@@ -97,7 +98,7 @@ the column, and the outbound sanitizers strip 4-digit runs as well).
 
 The kitchen wall screen (a Samsung DeX device in kiosk browser mode) is
 shared by the whole family, so it does not sign in with a household Google
-account. Pavel chose a paired device token (2026-11-23):
+account of a member. Pavel chose a paired device token (2026-11-23):
 
 - **Pairing.** A signed-in member taps "Make pairing code" in Settings and
   types the code at `/kiosk/pair` on the screen. Codes are 8 characters
@@ -113,6 +114,19 @@ account. Pavel chose a paired device token (2026-11-23):
   be set first (leaving needs one). Opening `/kiosk` with a member session
   but no pairing shows that button instead of the kiosk: the kitchen screen
   never runs on a parent's Google session.
+- **Kitchen Google account** (Pavel, 2026-12-29). The wall phone runs on its
+  own Google account. A member enters that one address in Settings
+  (`core_settings`, `core/kiosk/account.ts`; a member's address is refused).
+  It is not in `ALLOWED_EMAILS` and is not a member: when Google reports it
+  as verified, the Auth.js `signIn` callback pairs that browser with the same
+  device token and lock as a code would, and returns a URL, which ends the
+  sign-in before any session is made. So it reaches only what a paired screen
+  reaches, with adult mode still behind the PIN. It lands on
+  `/kiosk/pair?opening=1`, which opens `/kiosk` itself because the `Strict`
+  device cookie doesn't ride on a redirect from Google. Removing or changing
+  the address unpairs every screen it opened. Risk accepted: whoever can sign
+  in to that Google account can open the kitchen screen on another device,
+  so it needs its own strong password and 2-step verification.
 - **Device token.** Pairing sets a 256-bit random token as the `hm_kiosk`
   cookie: httpOnly, `Secure` in production, `SameSite=Strict`, path
   `/kiosk`, one year. The database keeps only its SHA-256 hash
