@@ -10,8 +10,6 @@ import {
   exitFullscreen,
   fullscreenSupported,
   isFullscreen,
-  rememberKitchenFullscreen,
-  wantsKitchenFullscreen,
 } from "@/lib/fullscreen";
 import { ChangesetCard, type ChangesetCardData } from "@/components/assistant/changeset-card";
 import { MicButton, PhotoButton, PhotoTextBox, usePhotoText } from "@/components/assistant/voice-photo";
@@ -47,15 +45,14 @@ type ShownTurn = ChatTurn & { changes?: ChangesetCardData | null };
  * - Adult mode: kids use this screen, so deleting events, finishing upkeep,
  *   moving returns along and leaving kitchen mode need the adult PIN. It
  *   lasts five minutes on the server, or until Lock.
- * - Full screen on/off. Browsers drop full screen on every reload (the
- *   watchdog's, the nightly one, a new deploy) and only allow it again after
- *   a tap, so once it was switched on, the next tap anywhere turns it back
- *   on. It listens for the finger lifting, not touching down: on a touch
- *   screen only that counts as a gesture. The button is hidden when the
- *   installed Kitchen app or Fully Kiosk Browser already keeps the screen
- *   full screen. Leaving
- *   full screen doesn't leave the kitchen screen: the browser stays locked
- *   to /kiosk.
+ * - Full screen, always on: there is no way to turn it off here, the way out
+ *   is "Exit kitchen mode" behind the adult PIN. Browsers drop full screen
+ *   on every reload (the watchdog's, the nightly one, a new deploy) or a
+ *   Back gesture, and only allow it again after a tap, so the next tap
+ *   anywhere turns it back on. It listens for the finger lifting, not
+ *   touching down: on a touch screen only that counts as a gesture. The ⛶
+ *   button shows only while the page is not full screen, and never when the
+ *   installed Kitchen app or Fully Kiosk Browser keeps it full screen.
  */
 export function KioskControls({ adult }: { adult: AdultControls }) {
   const [full, setFull] = useState(false);
@@ -69,10 +66,8 @@ export function KioskControls({ adult }: { adult: AdultControls }) {
       sync();
     });
     let asking = false;
-    const restore = (e: Event) => {
-      // The full screen button handles its own taps.
-      if (e.target instanceof Element && e.target.closest("[data-fullscreen-toggle]")) return;
-      if (asking || appManagesFullscreen() || !wantsKitchenFullscreen() || isFullscreen()) return;
+    const restore = () => {
+      if (asking || appManagesFullscreen() || isFullscreen()) return;
       asking = true;
       void enterFullscreen().finally(() => {
         asking = false;
@@ -91,25 +86,9 @@ export function KioskControls({ adult }: { adult: AdultControls }) {
   return (
     <>
       <AdultMode {...adult} />
-      {supported ? (
-        <button
-          type="button"
-          data-fullscreen-toggle
-          className={btn}
-          aria-label={full ? "Leave full screen" : "Full screen"}
-          title={full ? "Leave full screen" : "Full screen"}
-          onClick={async (e) => {
-            e.stopPropagation();
-            if (isFullscreen()) {
-              rememberKitchenFullscreen(false);
-              await exitFullscreen();
-            } else {
-              rememberKitchenFullscreen(true);
-              await enterFullscreen();
-            }
-          }}
-        >
-          {full ? "🗗" : "⛶"}
+      {supported && !full ? (
+        <button type="button" className={btn} aria-label="Full screen" title="Full screen" onClick={() => void enterFullscreen()}>
+          ⛶
         </button>
       ) : null}
     </>
@@ -205,7 +184,6 @@ function AdultMode({ until, unlock, lock, exit, ask, change }: AdultControls) {
             onClick={() =>
               start(async () => {
                 await exit({});
-                rememberKitchenFullscreen(false);
                 await exitFullscreen().catch(() => undefined);
                 await forgetScreenData();
                 window.location.assign("/signin");
