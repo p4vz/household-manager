@@ -175,6 +175,41 @@ describe("finance review: reconcile", () => {
     expect((await finance.reconcileReport("user1", NOW)).duplicates).toHaveLength(2);
   });
 
+  it("lets a person settle an import and missing months, once per account", async () => {
+    await db.update(financeAccounts).set({ simplefinStartDate: "2026-10-01" }).where(eq(financeAccounts.id, joint));
+    await db.insert(financeTransactions).values(Array.from({ length: 30 }, (_, i) => txn(joint, "csv", "2026-01-15", -1 - i, "Old shop")));
+    const missing = async () => (await finance.reconcileReport("user1", NOW)).coverage.filter((c) => c.settleKeys);
+
+    // The gap (May to October) and the empty months before it are one item, no month twice.
+    const [note, ...rest] = await missing();
+    expect(rest).toEqual([]);
+    expect(note.text).toMatch(/between 2026-05-01.*and 2026-10-01.*Also nothing in 2026-02, 2026-03\./);
+    await finance.settleMissingHistory("user1", joint, note.settleKeys!);
+    expect(await missing()).toEqual([]);
+
+    expect((await finance.netWorth("user1", "both", "2026-11-25")).missingBalances).toContain("Freedom Unlimited (Imported)");
+    await finance.keepImportSeparate("user1", imported);
+    const kept = await finance.reconcileReport("user1", NOW);
+    expect(kept.imported).toEqual([]);
+    expect((await finance.netWorth("user1", "both", "2026-11-25")).missingBalances).not.toContain("Freedom Unlimited (Imported)");
+
+    // Both can be undone.
+    for (const a of await finance.listReviewActions("user1")) await finance.undoReviewAction("user1", a.id);
+    expect(await missing()).toHaveLength(1);
+    expect((await finance.reconcileReport("user1", NOW)).imported).toHaveLength(1);
+
+    // Another account's keys, or the other member's account, are refused.
+    expect((await finance.settleMissingHistory("user1", imported, note.settleKeys!)).summary).toBe("Already settled");
+    await expect(finance.keepImportSeparate("user1", hers)).rejects.toThrow(/not available/);
+  });
+
+  it("asks nothing about an account marked inactive", async () => {
+    await finance.deactivateAccountForReview("user1", imported);
+    const r = await finance.reconcileReport("user1", NOW);
+    expect(r.imported).toEqual([]);
+    expect(r.names.find((x) => x.accountId === imported)).toBeUndefined();
+  });
+
   it("won't touch the other member's accounts", async () => {
     await expect(finance.mergeImportedAccount("user1", hers, linked)).rejects.toThrow(/not available/);
     await expect(finance.renameAccountForReview("user1", hers, "Mine now", "credit")).rejects.toThrow(/not available/);
@@ -184,7 +219,11 @@ describe("finance review: reconcile", () => {
 
 describe("finance review: categories", () => {
   it("maps history onto the category set, with Claude for the rest, and undoes it", async () => {
-    const { rows } = await finance.categoryReview("user1");
+    const before = await finance.categoryReview("user1");
+    // A transfer without a category is not "to categorize".
+    await db.insert(financeTransactions).values({ ...txn(joint, "csv", "2026-04-03", -500, "To savings"), isTransfer: true });
+    const { rows, uncategorized } = await finance.categoryReview("user1");
+    expect(uncategorized).toBe(before.uncategorized);
     const amusement = rows.find((r) => r.from.category === "Amusement")!;
     expect(amusement).toMatchObject({ source: "built-in", suggestion: { category: "Entertainment", subcategory: "Amusement" } });
     const hockey = rows.find((r) => r.from.category === "Hockey Club")!;

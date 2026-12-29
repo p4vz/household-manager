@@ -12,6 +12,7 @@ import {
   categorizeUncategorized,
   deactivateAccountForReview,
   dismissLargePurchasesAt,
+  keepImportSeparate,
   largeThreshold,
   mergeImportedAccount,
   parsePair,
@@ -21,6 +22,7 @@ import {
   renameAccountForReview,
   reopenLargePurchase,
   setLargeThreshold,
+  settleMissingHistory,
   undoReviewAction,
   viewerFromLabel,
 } from "@/modules/finance/api";
@@ -67,6 +69,18 @@ export async function renameAccountAction(form: FormData) {
 const deactivate = authedAction(z.object({ id: z.uuid() }), async ({ id }, user) => (await deactivateAccountForReview(as(user), id)).summary);
 export async function deactivateAccountAction(form: FormData) {
   return done("reconcile", () => deactivate({ id: form.get("id") }));
+}
+
+const keepSeparate = authedAction(z.object({ id: z.uuid() }), async ({ id }, user) => (await keepImportSeparate(as(user), id)).summary);
+export async function keepSeparateAction(form: FormData) {
+  return done("reconcile", () => keepSeparate({ id: form.get("id") }));
+}
+
+const settle = authedAction(z.object({ id: z.uuid(), keys: z.array(z.string().max(80)).max(200) }), async ({ id, keys }, user) =>
+  (await settleMissingHistory(as(user), id, keys)).summary,
+);
+export async function settleMissingAction(form: FormData) {
+  return done("reconcile", () => settle({ id: form.get("id"), keys: form.getAll("key") }));
 }
 
 const undo = authedAction(z.object({ id: z.uuid() }), ({ id }, user) => undoReviewAction(as(user), id));

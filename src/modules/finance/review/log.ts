@@ -1,6 +1,7 @@
 import "server-only";
 import { and, desc, eq, inArray, sql, type Column } from "drizzle-orm";
 import { db } from "@/core/db/client";
+import { getSetting, setSetting } from "@/core/settings/store";
 import type { Viewer } from "../access";
 import { financeAccounts, financeCategoryRules, financeReviewActions, financeTransactions as t, type AccountKind, type ReviewActionKind } from "../schema";
 
@@ -13,12 +14,23 @@ import { financeAccounts, financeCategoryRules, financeReviewActions, financeTra
 export type TxnSnapshot = Omit<typeof t.$inferSelect, "createdAt"> & { createdAt: string };
 type Pair = { category: string | null; subcategory: string | null };
 
+/** What people said is fine on step 1 (see reconcile.ts): a list of keys. */
+export const SETTLED_KEY = "finance.reviewSettled";
+export async function settledKeys(): Promise<Set<string>> {
+  const raw = await getSetting(SETTLED_KEY);
+  return new Set(Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string") : []);
+}
+
+/** An import kept as its own account: old history, no bank to join. */
+export const importKey = (accountId: string) => `${accountId}|import`;
+
 export type UndoPayload = {
   merge_account: { fromId: string; intoId: string; moved: string[]; removed: TxnSnapshot[]; wasActive: boolean };
   remove_duplicates: { removed: TxnSnapshot[] };
   rename_account: { accountId: string; before: { displayName: string | null; kind: AccountKind }; after: { displayName: string; kind: AccountKind } };
   deactivate_account: { accountId: string };
   map_categories: { groups: { ids: string[]; from: Pair; to: Pair }[]; rules: { merchant: string; from: Pair; to: Pair }[] };
+  settle: { keys: string[] };
 };
 
 export async function recordReviewAction<K extends ReviewActionKind>(viewer: Viewer, kind: K, summary: string, undo: UndoPayload[K]) {
@@ -92,6 +104,11 @@ export async function undoReviewAction(viewer: Viewer, id: string): Promise<stri
     case "deactivate_account":
       await db().update(financeAccounts).set({ active: true }).where(eq(financeAccounts.id, (row.undo as UndoPayload["deactivate_account"]).accountId));
       break;
+    case "settle": {
+      const gone = new Set((row.undo as UndoPayload["settle"]).keys);
+      await setSetting(SETTLED_KEY, [...(await settledKeys())].filter((k) => !gone.has(k)));
+      break;
+    }
     case "map_categories": {
       const u = row.undo as UndoPayload["map_categories"];
       for (const g of u.groups) {

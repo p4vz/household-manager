@@ -16,7 +16,7 @@ export const TAXONOMY = {
   Entertainment: ["Movies & Shows", "Events & Tickets", "Amusement", "Arts", "Hobbies", "Games", "Music", "News & Magazines"],
   "Fees & Charges": ["Bank Fees", "Card Annual Fees", "Interest & Finance Charges", "Late Fees", "ATM Fees", "Service Fees"],
   "Food & Dining": ["Groceries", "Restaurants", "Fast Food", "Coffee Shops", "Food Delivery", "Alcohol & Bars"],
-  "Gifts & Donations": ["Gifts", "Charity"],
+  "Gifts & Donations": ["Gifts", "Charity", "Family Support"],
   "Health & Fitness": ["Doctor", "Dentist", "Eye Care", "Pharmacy", "Health Insurance", "Gym & Fitness", "Sports", "Life Insurance"],
   Home: [
     "Mortgage & Rent",

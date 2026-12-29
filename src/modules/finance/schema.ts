@@ -422,7 +422,7 @@ export const financeAdvisorReports = pgTable("finance_advisor_reports", {
  * imported (CSV) account into its linked one, removing duplicate CSV copies,
  * renaming or deactivating an account, and remapping categories.
  */
-export const REVIEW_ACTION_KINDS = ["merge_account", "remove_duplicates", "rename_account", "deactivate_account", "map_categories"] as const;
+export const REVIEW_ACTION_KINDS = ["merge_account", "remove_duplicates", "rename_account", "deactivate_account", "map_categories", "settle"] as const;
 export type ReviewActionKind = (typeof REVIEW_ACTION_KINDS)[number];
 
 export const financeReviewActions = pgTable(
