@@ -21,6 +21,17 @@ export const KIOSK_LOCK_COOKIE = "hm_kiosk_lock";
 /** The device cookie lasts a year; unpairing in Settings ends it at once. */
 export const KIOSK_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
 
+/**
+ * Lax, not Strict: when the installed app is opened from the phone's home
+ * screen (or after a restart), Android treats the launch as coming from
+ * another app and withholds Strict cookies, so the screen looked unpaired.
+ * Lax still never rides on another site's POST, and the cookie only opens
+ * /kiosk.
+ */
+export function kioskCookieOptions(path: "/" | "/kiosk") {
+  return { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax" as const, path, maxAge: KIOSK_COOKIE_MAX_AGE };
+}
+
 export function newPairingCode(): string {
   let code = "";
   for (let i = 0; i < PAIRING_CODE_LENGTH; i++) code += PAIRING_ALPHABET[randomInt(PAIRING_ALPHABET.length)];

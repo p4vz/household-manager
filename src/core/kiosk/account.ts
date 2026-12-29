@@ -19,11 +19,7 @@ const KEY = "kiosk.account";
 /** `created_by` of screens paired this way; shown in Settings as "Paired by ...". */
 export const KIOSK_ACCOUNT_LABEL = "the kitchen Google account";
 
-/**
- * Where a kitchen sign-in lands. Not /kiosk itself: the device cookie is
- * SameSite=Strict, so it doesn't ride on the redirect coming from Google.
- * This page then opens /kiosk from our own origin.
- */
+/** Where a kitchen sign-in lands: a page that then opens /kiosk from our own origin, not as a redirect from Google. */
 export const KIOSK_OPENING_URL = "/kiosk/pair?opening=1";
 
 export class KioskAccountError extends Error {}

@@ -53,6 +53,21 @@ describe("a browser in kitchen mode stays on the kitchen screen", () => {
     expect(set).toMatch(/authjs\.session-token=;/);
   });
 
+  it("renews the device cookie as Lax when the screen is opened, not on refreshes or posts", async () => {
+    const make = (init: { method?: string; headers?: Record<string, string> }) => {
+      const r = new NextRequest("https://home.example.com/kiosk", init);
+      r.cookies.set("hm_kiosk", TOKEN);
+      r.cookies.set("hm_kiosk_lock", "1");
+      return r;
+    };
+    const doc = { "sec-fetch-dest": "document" };
+    const opened = (await proxy(make({ headers: doc }), event)).headers.get("set-cookie") ?? "";
+    expect(opened).toMatch(new RegExp(`hm_kiosk=${TOKEN}; Path=/kiosk;.*HttpOnly; SameSite=lax`, "i"));
+    for (const init of [{ headers: { "sec-fetch-dest": "empty" } }, { method: "POST", headers: doc }]) {
+      expect((await proxy(make(init), event)).headers.get("set-cookie") ?? "").not.toMatch(/hm_kiosk=/);
+    }
+  });
+
   it("leaves a parent's own phone alone", async () => {
     const res = await proxy(req("/finance", { "authjs.session-token": "jwt" }), event);
     expect(res.status).toBe(200);

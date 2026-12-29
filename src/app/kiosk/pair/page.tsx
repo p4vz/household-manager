@@ -11,8 +11,8 @@ export const metadata = { title: "Pair kitchen screen" };
 /**
  * Public: shows a code box and, when a kitchen Google account is set, a
  * sign-in button. A screen that is already paired goes straight to the kiosk.
- * `?opening=1` is where a sign-in with the kitchen account lands: the device
- * cookie is SameSite=Strict, so this page has to open /kiosk itself.
+ * `?opening=1` is where a sign-in with the kitchen account lands; it opens
+ * /kiosk from our own origin.
  */
 export default async function PairPage({ searchParams }: PageProps<"/kiosk/pair">) {
   if (await currentKioskDevice()) redirect("/kiosk");

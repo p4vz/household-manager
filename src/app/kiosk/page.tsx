@@ -3,12 +3,13 @@ import { addBookAction, deleteBookAction, deleteReadingAction, logReadingAction,
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { currentUser } from "@/core/auth/guard";
-import { currentKioskDevice } from "@/core/kiosk/devices";
+import { currentKioskDevice, hasDeviceCookie } from "@/core/kiosk/devices";
 import { KIOSK_LOCK_COOKIE } from "@/core/kiosk/pairing";
 import { isAdult } from "@/core/kiosk/permissions";
 import { KitchenModeButton } from "@/components/kitchen-mode-button";
 import { WeatherWidget } from "@/components/weather-widget";
 import { KioskControls } from "@/modules/family/ui/kiosk-controls";
+import { OpenKitchenScreen } from "./pair/open-kitchen-screen";
 import { clearUnpairedScreenAction, enterKitchenModeAction } from "./pair/actions";
 import { askKitchenAction, deleteEventAdultAction, kitchenChangeAction, exitKitchenModeAction, lockAdultAction, removeEventPhotoAdultAction, unlockAdultAction } from "./adult-actions";
 import { syncGoogleCalendarsIfStale } from "@/modules/calendar/api";
@@ -48,9 +49,9 @@ const CALENDAR_MAX_AGE_MS = 90_000;
  * deleting, finishing upkeep, moving returns along and leaving need adult
  * mode (adult PIN, five minutes).
  */
-export default async function KioskPage() {
+export default async function KioskPage({ searchParams }: PageProps<"/kiosk">) {
   const device = await currentKioskDevice();
-  if (!device) return <NotKitchenScreen />;
+  if (!device) return <NotKitchenScreen reopened={"reopened" in (await searchParams)} />;
   const actor = { kind: "kiosk" as const, adultUntil: device.adultUntil };
   const adult = isAdult(actor);
   // Read before the data, so a change landing mid-render shows up on the next check-in.
@@ -224,8 +225,12 @@ export default async function KioskPage() {
  * into the kitchen screen; a screen whose pairing was removed in Settings
  * can be cleared; anyone else goes to the pairing page.
  */
-async function NotKitchenScreen() {
+async function NotKitchenScreen({ reopened }: { reopened: boolean }) {
   const locked = (await cookies()).has(KIOSK_LOCK_COOKIE);
+  // In kitchen mode but no device cookie came along: a cookie from before it
+  // was Lax is withheld when the phone launches the app. Open once more from
+  // our own page, which sends it (and the proxy then renews it as Lax).
+  if (locked && !reopened && !(await hasDeviceCookie())) return <OpenKitchenScreen to="/kiosk?reopened=1" />;
   const member = locked ? null : await currentUser();
   if (!locked && !member) redirect("/kiosk/pair");
   return (
