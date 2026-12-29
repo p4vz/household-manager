@@ -25,7 +25,8 @@ export default async function SignInPage({ searchParams }: PageProps<"/signin">)
         <p className="text-sm opacity-70">Private app. Only invited Google accounts can sign in.</p>
         {error ? (
           <p className="rounded bg-red-500/10 p-2 text-sm text-red-600">
-            That account is not allowed to sign in.
+            That account is not allowed to sign in. If it is the kitchen screen&apos;s Google account, a household member first adds it in
+            Settings → Kitchen screen → Kitchen Google account. Then try again.
           </p>
         ) : null}
         <button type="submit" className="w-full rounded-lg bg-foreground px-4 py-2 text-background">
