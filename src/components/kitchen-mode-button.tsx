@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { enterFullscreen, rememberKitchenFullscreen } from "@/lib/fullscreen";
+import { enterFullscreen } from "@/lib/fullscreen";
 
 /**
  * Turns the device in the member's hand into the kitchen screen: pairs it,
@@ -43,7 +43,6 @@ export function KitchenModeButton({
                 onClick={async () => {
                   setBusy(true);
                   setError(null);
-                  rememberKitchenFullscreen(true);
                   // Ask while still inside the tap.
                   await enterFullscreen().catch(() => undefined);
                   try {

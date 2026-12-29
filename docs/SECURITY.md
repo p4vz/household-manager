@@ -230,8 +230,9 @@ Lock the phone itself down too, so kids can't leave the browser:
 
 Full screen that survives reloads: in Chrome, every page reload leaves
 the Fullscreen API's full screen, and Android only allows it back after a
-tap (the kiosk re-enters it on the next tap). To never drop out, run the
-screen as the installed Kitchen app (its manifest asks for full screen,
+tap (the kiosk re-enters it on the next tap, and has no button to turn it
+off; the way out is "Exit kitchen mode", behind the adult PIN). To never
+drop out, run the screen as the installed Kitchen app (its manifest asks for full screen,
 which no reload undoes): on the wall phone uninstall the Household app,
 open `/kiosk` in Chrome and use ⋮ → Install app / Add to Home screen, then
 pin that app. Fully Kiosk Browser works too (its own full screen; leave
