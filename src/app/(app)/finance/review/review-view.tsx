@@ -154,14 +154,10 @@ export function ReviewView(d: ReviewData) {
                   </MergeTarget>
                 </form>
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                  <span>No bank account it belongs to?</span>
+                  <span>Closed, or no bank account it belongs to?</span>
                   <form action={keepSeparateAction}>
                     <input type="hidden" name="id" value={a.accountId} />
-                    <SubmitButton className={quiet}>Keep separate</SubmitButton>
-                  </form>
-                  <form action={deactivateAccountAction}>
-                    <input type="hidden" name="id" value={a.accountId} />
-                    <SubmitButton className={quiet}>It&apos;s closed, mark inactive</SubmitButton>
+                    <SubmitButton className={quiet}>Keep its history as is</SubmitButton>
                   </form>
                 </div>
               </Item>

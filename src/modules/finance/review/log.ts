@@ -21,6 +21,9 @@ export async function settledKeys(): Promise<Set<string>> {
   return new Set(Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string") : []);
 }
 
+/** An import kept as its own account: old history, no bank to join. */
+export const importKey = (accountId: string) => `${accountId}|import`;
+
 export type UndoPayload = {
   merge_account: { fromId: string; intoId: string; moved: string[]; removed: TxnSnapshot[]; wasActive: boolean };
   remove_duplicates: { removed: TxnSnapshot[] };

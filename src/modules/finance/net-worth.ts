@@ -5,6 +5,7 @@ import { getSetting, setSetting } from "@/core/settings/store";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { canSeeOwner, type Viewer } from "./access";
 import { computeNetWorth, historyDates, type NetWorth } from "./net-worth-compute";
+import { importKey, settledKeys } from "./review/log";
 import {
   financeAccounts,
   financeBalanceSnapshots,
@@ -103,7 +104,9 @@ export async function netWorth(viewer: Viewer, scope: NetWorthScope, today: stri
     ? await db().select().from(financeNetWorthValues).where(inArray(financeNetWorthValues.itemId, items.map((i) => i.id)))
     : [];
   const result = computeNetWorth({ owners, accounts, snapshots, txns, items, values, today, months: MONTHS, includeHome, choices: await netWorthChoices() });
-  return { ...result, missingBalances: accountRows.filter((a) => a.balance == null).map(name) };
+  // An old account a person set aside on the Finance review is not missing.
+  const settled = await settledKeys();
+  return { ...result, missingBalances: accountRows.filter((a) => a.balance == null && !settled.has(importKey(a.id))).map(name) };
 }
 
 // ---------- hand-entered assets and liabilities ----------

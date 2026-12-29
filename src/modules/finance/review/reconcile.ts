@@ -7,7 +7,7 @@ import { accountFamily, guessAccountKind, kindsCompatible, suggestedAccountKind 
 import { refreshGuessedKinds } from "../ingest/kinds";
 import { cleanTypedName } from "../ingest/redact";
 import { ACCOUNT_KIND_LABELS, financeAccounts, financeTransactions as t, type AccountKind, type Owner } from "../schema";
-import { recordReviewAction, SETTLED_KEY, settledKeys, type TxnSnapshot } from "./log";
+import { importKey, recordReviewAction, SETTLED_KEY, settledKeys, type TxnSnapshot } from "./log";
 
 /**
  * Step 1 of the Finance review: are the imports and the bank feed telling one
@@ -144,12 +144,11 @@ export type ReconcileReport = {
  * bank account, or a stretch with no transactions. Remembered per account
  * and per month (or per gap), so a new gap still gets asked about.
  */
-const importKey = (id: string) => `${id}|import`;
 const gapKey = (id: string, from: string, to: string) => `${id}|gap|${from}|${to}`;
 const monthKey = (id: string, month: string) => `${id}|month|${month}`;
 const SETTLE_KEY_SHAPE = /^[0-9a-f-]{36}\|(import|gap\|\d{4}-\d{2}-\d{2}\|\d{4}-\d{2}-\d{2}|month\|\d{4}-\d{2})$/;
 
-/** "Keep separate": this import has no bank account to join, so stop asking. */
+/** "Keep its history as is": this import has no bank account to join, so stop asking. */
 export async function keepImportSeparate(viewer: Viewer, id: string) {
   return settleForReview(viewer, id, [importKey(id)], (name) => `Keeping "${name}" as its own account`);
 }
@@ -357,7 +356,7 @@ export async function reconcileReport(viewer: Viewer, now = new Date()): Promise
         });
       }
     }
-    if (!a.simplefinId && a.active) {
+    if (!a.simplefinId && a.active && !settled.has(importKey(a.id))) {
       const last = csv?.last ?? bank?.last ?? null;
       if (last && days(last, today) > QUIET_ACCOUNT_DAYS && !imported.some((m) => m.accountId === a.id && m.suggestedIntoId)) {
         coverage.push({

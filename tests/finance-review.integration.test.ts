@@ -187,8 +187,11 @@ describe("finance review: reconcile", () => {
     await finance.settleMissingHistory("user1", joint, note.settleKeys!);
     expect(await missing()).toEqual([]);
 
+    expect((await finance.netWorth("user1", "both", "2026-11-25")).missingBalances).toContain("Freedom Unlimited (Imported)");
     await finance.keepImportSeparate("user1", imported);
-    expect((await finance.reconcileReport("user1", NOW)).imported).toEqual([]);
+    const kept = await finance.reconcileReport("user1", NOW);
+    expect(kept.imported).toEqual([]);
+    expect((await finance.netWorth("user1", "both", "2026-11-25")).missingBalances).not.toContain("Freedom Unlimited (Imported)");
 
     // Both can be undone.
     for (const a of await finance.listReviewActions("user1")) await finance.undoReviewAction("user1", a.id);
