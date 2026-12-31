@@ -59,6 +59,10 @@ in `src/modules/finance/access.ts`, and every read in `finance/api.ts` takes the
 viewer as its first argument. Writes naming an account (owner, names, card
 rules, catalog links, pictures) are refused for the other member's accounts.
 
+Points balances on the Trips pages are typed in and shared by both members.
+Only the number is kept, never a member number. The earning pace beside them
+follows the rule above. None of it goes to an AI provider or an assistant.
+
 The Accounts page lists every account to both members (official name,
 nickname, owner, type, picture) so each knows what exists; balances show
 only for accounts the viewer can see. New accounts start private: bank-sync
