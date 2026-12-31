@@ -135,8 +135,8 @@ export async function aiConfigured(): Promise<boolean> {
 export type KeyTestResult = { ok: boolean; message: string; rejected?: boolean };
 
 /**
- * Checks a key by listing the provider's models: no tokens are spent and no
- * household data is sent. Only the HTTP status is reported back, never the
+ * Checks a key by listing the provider's models, which spends no tokens. For
+ * Gemini it also asks each model one tiny question. No household data is sent. Only the HTTP status is reported back, never the
  * provider's response body (which could echo the request).
  */
 export async function testApiKey(provider: KeyId, key?: string): Promise<KeyTestResult> {
@@ -170,6 +170,12 @@ export async function testApiKey(provider: KeyId, key?: string): Promise<KeyTest
     return { ok: false, message: "Couldn't reach the provider. Try again in a minute." };
   }
   await res.body?.cancel().catch(() => undefined);
+  if (res.ok && provider === "gemini") {
+    // A valid key says nothing about whether the models answer, so ask each one something tiny.
+    const { tryGemini } = await import("./run");
+    const said = (await tryGemini(k)).map((m) => `${m.model} ${m.problem ? `failed (${m.problem}, ${m.seconds} s)` : `answered in ${m.seconds} s`}`);
+    return { ok: true, message: `Key works. ${said.join("; ")}.` };
+  }
   if (res.ok) return { ok: true, message: "Key works." };
   if (res.status === 401 || res.status === 403 || res.status === 400) {
     return { ok: false, rejected: true, message: `The provider rejected this key (HTTP ${res.status}).` };

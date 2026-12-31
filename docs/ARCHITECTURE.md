@@ -134,10 +134,10 @@ feedback on a form before it is sent and can offer to fill in fields.
 `deals-run.ts` runs hourly with the notifications job, in this order:
 
 1. Fares for plans that aren't trips yet (`fares.ts`, `fares-store.ts`). The
-   wish is read once into airports, a part of the world or countries; options
-   they kept narrow it. A named place uses the fare calendar. A part of the
-   world ("a lake in Europe") uses Google's Explore map there, two dates a
-   look. Anything else is one search over every deal from the home airports,
+   wish is read once into the airports of a named place, or of a named part of
+   the world ("a lake in Europe"); options they kept narrow it, and a part of
+   the world uses its ideas' airports once there are ideas. These use the fare
+   calendar. Anything else is one search over every deal from the home airports,
    which is mostly domestic. AI judges only whether a place suits them, and
    places that don't are left out.
    The best fare is confirmed with a second search for all travellers, and
