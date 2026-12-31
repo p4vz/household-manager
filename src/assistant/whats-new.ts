@@ -84,7 +84,7 @@ export async function whatsNew(viewer: Viewer, since: Date, opts: { now?: Date; 
     }
     if (family.shoppingAdded || family.shoppingBought) {
       const parts = [family.shoppingAdded ? `${plural(family.shoppingAdded, "item")} added` : null, family.shoppingBought ? `${family.shoppingBought} bought` : null].filter(Boolean);
-      items.push({ key: "shopping", icon: "🛒", title: "Shopping lists", detail: parts.join(" · "), href: "/family" });
+      items.push({ key: "shopping", icon: "🛒", title: "Shopping lists", detail: parts.join(" · "), href: "/shopping" });
     }
   }
   if (house) {

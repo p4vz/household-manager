@@ -386,7 +386,7 @@ export function ShoppingPanel({
           : "flex h-full min-h-0 flex-col gap-2"
       }
     >
-      <QuickAdd board={board} onAdd={add} onNewList={() => setNewList(true)}>
+      <QuickAdd board={board} twoRows={Boolean(member)} onAdd={add} onNewList={() => setNewList(true)}>
         {member ? (
           <button type="button" className={`${compactTap} border ${editing ? "bg-slate-900 text-white" : ""}`} onClick={() => setEditing(!editing)} aria-pressed={editing} aria-label={editing ? "Done editing" : "Edit lists"} title={editing ? "Done editing" : "Edit lists"}>
             {editing ? "Done" : "✎"}
@@ -535,13 +535,18 @@ const listLabel = (l: ShoppingList) => (l.sections.length === 1 ? flatListTitle(
 const compactTap = "min-h-11 min-w-11 shrink-0 rounded-lg px-2.5 text-sm font-medium active:scale-95 transition-transform select-none";
 const compactField = "min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100";
 
-function QuickAdd({ board, onAdd, onNewList, children }: { board: ShoppingBoard; onAdd: (i: { name: string; store: string; listId: string }) => void; onNewList: () => void; children?: ReactNode }) {
+function QuickAdd({ board, twoRows, onAdd, onNewList, children }: { board: ShoppingBoard; /** Phone view: the item and Add on their own line, the rest under it. */ twoRows: boolean; onAdd: (i: { name: string; store: string; listId: string }) => void; onNewList: () => void; children?: ReactNode }) {
   const [name, setName] = useState("");
   const [store, setStore] = useState("");
   const [listId, setListId] = useState("");
   const list = board.lists.find((l) => l.id === listId) ?? board.lists[0];
   const oneStore = list && list.sections.length === 1 ? list.sections[0].store : null;
   const storeValue = oneStore ?? (store || list?.sections[0]?.store || board.stores[0] || "");
+  const addButton = (
+    <button type="submit" className={`${compactTap} bg-sky-600 text-white`} disabled={!list}>
+      Add
+    </button>
+  );
   return (
     <form
       className="flex min-w-0 flex-wrap items-center gap-1.5"
@@ -554,7 +559,8 @@ function QuickAdd({ board, onAdd, onNewList, children }: { board: ShoppingBoard;
         onAdd({ name: n, store: s, listId: list.id });
       }}
     >
-      <input className={`${compactField} min-w-0 flex-[2_1_9rem]`} placeholder="Add item…" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} disabled={!list} />
+      <input className={`${compactField} min-w-0 ${twoRows ? "flex-[1_1_calc(100%-4.5rem)]" : "flex-[2_1_9rem]"}`} placeholder="Add item…" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} disabled={!list} />
+      {twoRows ? addButton : null}
       {board.lists.length > 1 ? (
         <select className={`${compactField} min-w-0 flex-[1_1_9rem]`} value={list?.id} onChange={(e) => setListId(e.target.value)} aria-label="List">
           {board.lists.map((l) => (
@@ -575,9 +581,7 @@ function QuickAdd({ board, onAdd, onNewList, children }: { board: ShoppingBoard;
           </datalist>
         </>
       )}
-      <button type="submit" className={`${compactTap} bg-sky-600 text-white`} disabled={!list}>
-        Add
-      </button>
+      {twoRows ? null : addButton}
       <button type="button" className={`${compactTap} border`} onClick={onNewList} aria-label="New list" title="New list">
         ＋
       </button>
@@ -618,12 +622,13 @@ function ListCard({
       <div className="flex items-center gap-1">
         <button type="button" onClick={onToggle} aria-expanded={!collapsed} className="flex min-h-10 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1 text-left">
           <span className="w-4 text-sm">{collapsed ? "▸" : "▾"}</span>
-          <span className="truncate text-base font-bold">{title}</span>
+          <span className="line-clamp-2 text-base font-bold leading-tight sm:line-clamp-1">{title}</span>
           <span className="shrink-0 rounded-full bg-slate-200 px-1.5 text-xs">{left}</span>
         </button>
         {onDismissWeek ? (
-          <button type="button" className="min-h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium active:scale-95" onClick={onDismissWeek}>
-            Dismiss for this week
+          <button type="button" className="min-h-10 shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs font-medium active:scale-95" onClick={onDismissWeek} aria-label={`Dismiss ${title} for this week`}>
+            <span className="sm:hidden">Skip week</span>
+            <span className="hidden sm:inline">Dismiss for this week</span>
           </button>
         ) : null}
         <Arrows onUp={onUp} onDown={onDown} label={title} />

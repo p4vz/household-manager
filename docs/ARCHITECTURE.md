@@ -481,7 +481,8 @@ to an AI or an assistant.
 `/kiosk` is a single 1920x1080 touch screen (no page scroll): calendar on
 the left 55%, the kids' chore board top right, Shopping / Returns / Upkeep
 tabs bottom right. `/family` is the phone companion (390-430 px) with the
-same lists plus setup. Both are thin pages over module APIs:
+same lists plus setup. `/shopping` is the shopping lists on their own page, a
+main section of the app menu and a card on the home page. All are thin pages over module APIs:
 
 - **family** owns `family_kids`, `family_chores`,
   `family_chore_completions` (`kid_id`, `chore_id`, `completed_at`,
@@ -518,7 +519,7 @@ same lists plus setup. Both are thin pages over module APIs:
   `app/kiosk/pulse-actions.ts`): `data` (a token in core_settings
   `kiosk.revision` plus the shopping revision) and `build` (the deployed
   version). Every server action that revalidates a hub page (`/kiosk`,
-  `/family`, `/calendar`, `/maintenance`, `/trips`) imports `revalidatePath`
+  `/family`, `/shopping`, `/calendar`, `/maintenance`, `/trips`) imports `revalidatePath`
   from `core/kiosk/pulse.ts`, which also replaces the token; so do assistant
   changesets, the family-hub cron (returns tidied or found in mail) and a
   Google sync whose events changed (`fingerprint` in the sync state). The
