@@ -15,6 +15,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { PlanBrief, PlanRoute } from "./planning";
+import type { ProgramId } from "./points";
 
 /**
  * Trip planner data model, ported from the standalone family trip assistant.
@@ -263,6 +264,40 @@ export const tripsSlotOptions = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("trips_slot_options_slot_idx").on(t.slotId)],
+);
+
+// ---------------------------------------------------------------------------
+// Points and miles
+// ---------------------------------------------------------------------------
+
+/** What each adult has in each program. Only the number: never a member number or login. */
+export const tripsPointsBalances = pgTable(
+  "trips_points_balances",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    program: text("program").$type<ProgramId>().notNull(),
+    holder: text("holder", { enum: ["user1", "user2"] }).notNull(),
+    balance: integer("balance").notNull(),
+    asOf: date("as_of").notNull(),
+  },
+  (t) => [uniqueIndex("trips_points_balances_uq").on(t.program, t.holder)],
+);
+
+/** Points a trip needs in one program, e.g. four round-trip seats. */
+export const tripsPointsGoals = pgTable(
+  "trips_points_goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => tripsTrips.id, { onDelete: "cascade" }),
+    program: text("program").$type<ProgramId>().notNull(),
+    needed: integer("needed").notNull(),
+    label: text("label"),
+    bookBy: date("book_by").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("trips_points_goals_trip_idx").on(t.tripId)],
 );
 
 // ---------------------------------------------------------------------------

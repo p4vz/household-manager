@@ -105,6 +105,16 @@ These are enforced by `tests/boundaries.test.ts`, which runs in CI.
 Background work runs in `after()`. An attempt that a restart cut off is
 treated as stale after 12 minutes and can be retried.
 
+### Points
+
+`modules/trips/points.ts` (rules) and `points-store.ts` (database). Balances
+are typed in, because SimpleFIN has none. A trip's target counts the
+program's own balance, bank points that transfer to it one for one, the usual
+earning pace and open sign-up bonuses (`pointsOutlook()` in finance), then
+suggests welcome offers that normal spending would meet in time. Award seats
+are checked by the person on the airline's own free search; the app links to
+it and never transfers or redeems points.
+
 ## Finance ingestion
 
 - **SimpleFIN** (`modules/finance/ingest/simplefin.ts`, `sync.ts`). One

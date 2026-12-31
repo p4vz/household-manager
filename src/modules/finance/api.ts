@@ -555,6 +555,67 @@ export async function signupBonusOverview(viewer: Viewer, today = new Date()) {
   return (await planCardsForPurchases(viewer, [], today)).bonuses;
 }
 
+/**
+ * How fast points are coming in, for trips: each card's points a month over
+ * the last 12 full months, open sign-up bonuses, and welcome offers on
+ * cards nobody holds. `currency` is the catalog's name for the points
+ * (null for cash back or a card not linked to the catalog).
+ */
+export async function pointsOutlook(viewer: Viewer, today: string) {
+  const months = 12;
+  const from = addMonthsIso(`${today.slice(0, 7)}-01`, -months);
+  const [{ cards, audit }, catalog, held, plan] = await Promise.all([
+    runRewardsAudit(viewer, from),
+    listCatalog(),
+    heldProductIds(),
+    planCardsForPurchases(viewer, [], new Date(`${today}T12:00:00Z`)),
+  ]);
+  const byId = new Map(catalog.map((p) => [p.id, p]));
+  const termsOf = (c: (typeof cards)[number] | undefined) => (c?.catalogProductId ? byId.get(c.catalogProductId)?.terms : undefined);
+  const rows = (audit?.rows ?? []).filter((r) => r.date < `${today.slice(0, 7)}-01`);
+  // Averaged over the months there is data for, so a card history that starts in autumn isn't diluted.
+  const seen = new Set(rows.map((r) => r.date.slice(0, 7))).size || 1;
+  return {
+    monthlySpend: Math.round(rows.reduce((s, r) => s + r.amount, 0) / seen),
+    pace: cards
+      // Audit rows carry the card's name, so two cards sharing one are already added together.
+      .filter((c, i) => c.rewardType === "points" && c.centsPerUnit > 0 && cards.findIndex((o) => o.name === c.name) === i)
+      .map((c) => ({
+        card: c.name,
+        currency: termsOf(c)?.rewardCurrency ?? null,
+        perMonth: Math.round(rows.filter((r) => r.actualCard === c.name).reduce((s, r) => s + r.actualCents, 0) / c.centsPerUnit / seen),
+      })),
+    bonuses: plan.bonuses.flatMap((b) => {
+      const card = cards.find((c) => c.accountId === b.accountId);
+      return card?.signup && card.rewardType === "points"
+        ? [{ card: b.card, currency: termsOf(card)?.rewardCurrency ?? null, points: card.signup.bonus, remaining: b.remaining, deadline: b.deadline }]
+        : [];
+    }),
+    offers: catalog.flatMap((p) => {
+      const offer = p.terms?.signupOffer;
+      return p.terms && offer && p.terms.rewardType === "points" && !held.has(p.id) && (!offer.endDate || offer.endDate >= today)
+        ? [
+            {
+              card: `${p.issuer} ${p.name}`,
+              currency: p.terms.rewardCurrency,
+              points: offer.bonus,
+              minSpend: offer.minSpend,
+              windowMonths: offer.windowMonths,
+              annualFee: p.terms.annualFee,
+              verifiedAt: p.verifiedAt ? p.verifiedAt.toISOString().slice(0, 10) : null,
+            },
+          ]
+        : [];
+    }),
+  };
+}
+
+function addMonthsIso(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 10);
+}
+
 // ---------- cross-module ----------
 
 export type { PlannedPurchase, PurchasePlan, BonusStatus } from "./rewards/bonus";

@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { authedAction } from "@/core/actions/authed-action";
+import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import {
   BOOKING_STATUSES,
   DAY_PARTS,
@@ -14,6 +15,7 @@ import {
   ITINERARY_KINDS,
   MAX_DOCUMENT_BYTES,
   PACES,
+  PROGRAM_IDS,
   PACKING_CATEGORIES,
   SPLITS,
   TRIP_TYPES,
@@ -24,6 +26,7 @@ import {
   addOpenTime,
   addOption,
   addPackingItem,
+  addPointsGoal,
   addTemplateItem,
   addTraveler,
   archiveTrip,
@@ -42,6 +45,7 @@ import {
   deleteOption,
   deletePackingItem,
   deletePlan,
+  deletePointsGoal,
   deleteTemplate,
   deleteTemplateItem,
   deleteTraveler,
@@ -61,6 +65,7 @@ import {
   saveDietProfile,
   saveEmergencyInfo,
   saveListAsTemplate,
+  savePointsBalance,
   setGroups,
   startPlan,
   suggestForList,
@@ -296,6 +301,29 @@ export async function updateKeyPointAction(f: FormData) {
   await guarded(backTo(f), () =>
     keyPoint({ id: str(f, "id"), firmness: str(f, "firmness"), freeCancelUntil: str(f, "freeCancelUntil"), moveDays: str(f, "moveDays") ?? 0 }),
   );
+}
+
+// ---------- points ----------
+
+const program = z.enum(PROGRAM_IDS);
+const pointsNumber = z.coerce.number().int().min(0).max(100_000_000);
+/** "120,000" as people type it. */
+const points = (f: FormData, k: string) => str(f, k)?.replace(/[,\s]/g, "") ?? null;
+const todayHere = () => zonedParts(new Date(), householdTimeZone()).date;
+
+const balance = authedAction(z.object({ program, holder: z.enum(["user1", "user2"]), balance: pointsNumber.nullable() }), (p) => savePointsBalance(p, todayHere()));
+export async function savePointsBalanceAction(f: FormData) {
+  await guarded("/trips/points", () => balance({ program: str(f, "program"), holder: str(f, "holder"), balance: points(f, "balance") }));
+}
+
+const goal = authedAction(z.object({ tripId: id, program, needed: pointsNumber.min(1), label: text(120), bookBy: isoDate }), ({ tripId, ...p }) => addPointsGoal(tripId, p));
+export async function addPointsGoalAction(f: FormData) {
+  await guarded(backTo(f), () => goal({ tripId: str(f, "tripId"), program: str(f, "program"), needed: points(f, "needed"), label: str(f, "label"), bookBy: str(f, "bookBy") }));
+}
+
+const delGoal = authedAction(z.object({ id }), ({ id }) => deletePointsGoal(id));
+export async function deletePointsGoalAction(f: FormData) {
+  await guarded(backTo(f), () => delGoal({ id: str(f, "id") }));
 }
 
 // ---------- destinations ----------

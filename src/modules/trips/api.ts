@@ -60,6 +60,8 @@ export { ITINERARY_KINDS, BOOKING_STATUSES, PACKING_CATEGORIES, GF_STATUSES, DOC
 export type { ItineraryKind, BookingStatus, PackingCategory, GfStatus } from "./schema";
 export { TRIP_TYPES, latestStart, routeStops, routeTravelHours } from "./planning";
 export * from "./planner";
+export { PROGRAMS, PROGRAM_IDS, TRANSFER_NOTES, defaultBookBy, isOldBalance, sourcesFor, type ProgramId } from "./points";
+export * from "./points-store";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -85,7 +87,7 @@ async function uniqueSlug(name: string): Promise<string> {
     (await db().select({ slug: tripsTrips.slug }).from(tripsTrips).where(sql`${tripsTrips.slug} like ${`${base}%`}`)).map((r) => r.slug),
   );
   // Names of pages under /trips; a trip called "Plan" must not hide behind one.
-  for (const page of ["plan", "packing", "travelers", "documents"]) taken.add(page);
+  for (const page of ["plan", "points", "packing", "travelers", "documents"]) taken.add(page);
   let candidate = base;
   for (let n = 2; taken.has(candidate); n++) candidate = `${base}-${n}`;
   return candidate;
