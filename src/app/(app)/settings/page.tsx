@@ -73,6 +73,7 @@ const KEY_LABELS: Record<KeyId, string> = {
   anthropic: "Claude API key (backup)",
   gemini: "Gemini API key",
   audd: "AudD API token",
+  serpapi: "SerpApi key",
 };
 const KEY_HELP: Record<KeyId, Pick<KeyRowStatus, "placeholder" | "help" | "getKeyUrl">> = {
   claude_subscription: {
@@ -89,6 +90,11 @@ const KEY_HELP: Record<KeyId, Pick<KeyRowStatus, "placeholder" | "help" | "getKe
     placeholder: "Your AudD API token",
     help: "Sign up at AudD, then copy the API token from its dashboard. The first 300 songs are free, then about $5 per 1,000.",
     getKeyUrl: "https://dashboard.audd.io/",
+  },
+  serpapi: {
+    placeholder: "Your SerpApi key",
+    help: "Sign up for SerpApi's free plan (250 searches a month) and copy the API key from its dashboard. Don't add a payment card.",
+    getKeyUrl: "https://serpapi.com/manage-api-key",
   },
 };
 
@@ -145,7 +151,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
       <HashTabs
         label="Settings"
         tabs={[
-          { id: "connections", label: "Connections", aliases: ["bank-sync", "google-calendar", "email", "backups"] },
+          { id: "connections", label: "Connections", aliases: ["bank-sync", "google-calendar", "email", "backups", "trip-prices"] },
           { id: "phone", label: "Phone", aliases: ["notifications", "phone-app"] },
           { id: "kitchen", label: "Kitchen screen", aliases: ["slideshow", "kiosk", "lyrics"] },
           { id: "ai", label: "AI", aliases: ["ai-config", "assistants"] },
@@ -181,6 +187,14 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
                 justConnected={justConnected}
                 actions={{ connect: connectGmailAction, scanNow: scanMailNowAction, setSpam: setMailboxSpamAction, disconnect: disconnectMailboxAction }}
               />
+            </div>
+            <div id="trip-prices" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
+              <h2 className="text-lg font-semibold">Trip prices</h2>
+              <p className="text-sm opacity-80">
+                Watches Google Flights and Google Hotels prices for the searches on a trip&apos;s Prices tab. Only the airports or hotel,
+                dates and ages are sent. The key is stored encrypted and never shown again.
+              </p>
+              <AiApiKeys rows={[keyRow("serpapi")]} actions={{ save: saveApiKeyAction, test: testApiKeyAction, remove: removeApiKeyAction }} />
             </div>
             <div id="backups" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
               <h2 className="text-lg font-semibold">Backups</h2>

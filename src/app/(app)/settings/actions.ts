@@ -72,7 +72,7 @@ export const saveApiKeyAction = authedAction(KeyInput, async ({ provider, key })
   const settings = await getAiSettings();
   let switched = false;
   const target = provider === "claude_subscription" ? "anthropic" : provider;
-  if (target !== "audd" && settings.provider !== target && !(await providerConfigured(settings.provider))) {
+  if (target !== "audd" && target !== "serpapi" && settings.provider !== target && !(await providerConfigured(settings.provider))) {
     await saveAiSettings({ ...settings, provider: target });
     switched = true;
   }

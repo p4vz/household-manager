@@ -10,6 +10,7 @@ const TABS = [
   ["/spend", "Spend"],
   ["/cards", "Which card"],
   ["/points", "Points"],
+  ["/prices", "Prices"],
   ["/packing", "Packing"],
   ["/dining", "Gluten-free dining"],
   ["/trivia", "Trivia"],

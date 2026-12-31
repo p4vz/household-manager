@@ -11,6 +11,8 @@ import {
   DAY_PARTS,
   DOCUMENT_KINDS,
   FIRMNESS,
+  FlightQuerySchema,
+  HotelQuerySchema,
   GF_STATUSES,
   ITINERARY_KINDS,
   MAX_DOCUMENT_BYTES,
@@ -27,10 +29,12 @@ import {
   addOption,
   addPackingItem,
   addPointsGoal,
+  addPriceWatch,
   addTemplateItem,
   addTraveler,
   archiveTrip,
   cancelTrip,
+  checkPrice,
   chooseRoute,
   claimIdeas,
   setBookingCodeSharing,
@@ -46,6 +50,7 @@ import {
   deletePackingItem,
   deletePlan,
   deletePointsGoal,
+  deletePriceWatch,
   deleteTemplate,
   deleteTemplateItem,
   deleteTraveler,
@@ -67,6 +72,7 @@ import {
   saveListAsTemplate,
   savePointsBalance,
   setGroups,
+  setPriceTarget,
   startPlan,
   suggestForList,
   toggleCardVerified,
@@ -324,6 +330,48 @@ export async function addPointsGoalAction(f: FormData) {
 const delGoal = authedAction(z.object({ id }), ({ id }) => deletePointsGoal(id));
 export async function deletePointsGoalAction(f: FormData) {
   await guarded(backTo(f), () => delGoal({ id: str(f, "id") }));
+}
+
+// ---------- prices ----------
+
+const target = z.coerce.number().int().min(1).max(1_000_000).nullable();
+const wholeDollars = (f: FormData, k: string) => str(f, k)?.replace(/[$,\s]/g, "") ?? null;
+/** The form's words for what is wrong, not Zod's JSON. */
+function plain<T>(schema: z.ZodType<T>, input: unknown): T {
+  const r = schema.safeParse(input);
+  if (!r.success) throw new Error(r.error.issues[0].message);
+  return r.data;
+}
+
+const watch = authedAction(z.object({ tripId: id, form: z.record(z.string(), z.string().max(300).nullable()) }), async ({ tripId, form }) => {
+  const party = { adults: Number(form.adults ?? 2), childAges: (form.childAges ?? "").split(/[\s,]+/).filter(Boolean).map(Number) };
+  const query =
+    form.kind === "hotel"
+      ? plain(HotelQuerySchema, { kind: "hotel", hotel: form.hotel ?? "", checkIn: form.checkIn, checkOut: form.checkOut, freeCancellation: form.freeCancellation === "on", ...party })
+      : plain(FlightQuerySchema, { kind: "flight", from: form.from ?? "", to: form.to ?? "", depart: form.depart, return: form.return, maxStops: form.maxStops ? Number(form.maxStops) : null, ...party });
+  const watchId = await addPriceWatch(tripId, { query, target: plain(target, form.target) });
+  await checkPrice(watchId);
+});
+export async function addPriceWatchAction(f: FormData) {
+  const keys = ["kind", "from", "to", "depart", "return", "maxStops", "hotel", "checkIn", "checkOut", "freeCancellation", "adults", "childAges"];
+  await guarded(backTo(f), () => watch({ tripId: str(f, "tripId"), form: { ...Object.fromEntries(keys.map((k) => [k, str(f, k)])), target: wholeDollars(f, "target") } }));
+}
+
+const recheck = authedAction(z.object({ id }), async ({ id }) => {
+  await checkPrice(id, new Date(), true);
+});
+export async function checkPriceAction(f: FormData) {
+  await guarded(backTo(f), () => recheck({ id: str(f, "id") }));
+}
+
+const setTarget = authedAction(z.object({ id, target }), (p) => setPriceTarget(p.id, p.target));
+export async function setPriceTargetAction(f: FormData) {
+  await guarded(backTo(f), () => setTarget({ id: str(f, "id"), target: wholeDollars(f, "target") }));
+}
+
+const delWatch = authedAction(z.object({ id }), ({ id }) => deletePriceWatch(id));
+export async function deletePriceWatchAction(f: FormData) {
+  await guarded(backTo(f), () => delWatch({ id: str(f, "id") }));
 }
 
 // ---------- destinations ----------

@@ -1,16 +1,32 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { isValidCronRequest } from "@/core/net/cron";
 import { noteCronCall } from "@/core/net/cron-seen";
+import { runPriceChecks } from "@/modules/trips/api";
+import { inSendingHours } from "@/notify/plan";
 import { runNotifications } from "@/notify/run";
+import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 
 /**
  * Called hourly by Railway cron. Between 8 AM and 9 PM household time,
  * sends phone notifications for upkeep, registrations and inspections,
- * return deadlines and new things to review, each once per stage.
+ * return deadlines, trip price drops and new things to review, each once
+ * per stage. Watched trip prices are looked up after the response is sent
+ * (each can take a minute), so a drop is announced by the next hour's call.
  */
 export async function POST(req: Request) {
   if (!isValidCronRequest(req)) return new NextResponse(null, { status: 401 });
   await noteCronCall("notifications");
+  const now = new Date();
+  if (inSendingHours(zonedParts(now, householdTimeZone()).hour)) {
+    after(async () => {
+      try {
+        const r = await runPriceChecks(now);
+        if (r.status === "ok" && r.checked + r.failed > 0) console.log(`[cron] trip prices: ${r.checked} checked, ${r.failed} failed`);
+      } catch (err) {
+        console.error(`[cron] trip prices failed: ${err instanceof Error ? err.message : err}`);
+      }
+    });
+  }
   try {
     return NextResponse.json(await runNotifications());
   } catch (err) {
