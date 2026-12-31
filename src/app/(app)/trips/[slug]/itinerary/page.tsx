@@ -53,7 +53,7 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
                     <span>{ITINERARY_ICONS[i.kind]}</span>
                     <strong>{i.title}</strong>
                     <span className="text-sm text-muted-foreground">
-                      {i.allDay ? "all day" : formatLeg(i.startsAt, i.endsAt, i.timezone ?? destTz.get(i.destinationId ?? "") ?? null, i.endTimezone)}
+                      {i.allDay ? (i.kind === "lodging" && i.endsAt ? `until ${formatDay(localDay(i.endsAt, i.endTimezone ?? i.timezone))}` : i.kind === "lodging" || i.kind === "flight" ? "time to be set" : "any time") : formatLeg(i.startsAt, i.endsAt, i.timezone ?? destTz.get(i.destinationId ?? "") ?? null, i.endTimezone)}
                     </span>
                     <Badge variant={bookingVariant(i.bookingStatus)}>{BOOKING_LABELS[i.bookingStatus]}</Badge>
                     {i.cost != null ? <span className="text-sm tabular-nums">{formatMoney(i.cost)}</span> : null}

@@ -1,22 +1,38 @@
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatMoney } from "@/lib/utils";
-import { listTrips, outstandingBookings } from "@/modules/trips/api";
+import { listPlanRequests, listTrips, outstandingBookings } from "@/modules/trips/api";
 import { ErrorBanner, Field, inputCls } from "@/modules/trips/ui/form";
 import { BOOKING_LABELS, ITINERARY_ICONS, bookingVariant, daysUntil, formatDateRange } from "@/modules/trips/ui/format";
 import { createTripAction } from "./actions";
 
 export default async function TripsPage({ searchParams }: PageProps<"/trips">) {
   const { error } = await searchParams;
-  const [trips, outstanding] = await Promise.all([listTrips(), outstandingBookings()]);
+  const [trips, outstanding, plans] = await Promise.all([listTrips(), outstandingBookings(), listPlanRequests()]);
   const upcoming = trips.filter((t) => t.status === "planned");
 
   return (
     <section className="max-w-5xl space-y-8">
-      <h1 className="text-2xl font-semibold">Trips</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Trips</h1>
+        <Link href="/trips/plan" className={buttonVariants()}>Plan a new trip</Link>
+      </div>
       <ErrorBanner error={error} />
+
+      {plans.length ? (
+        <ul className="space-y-1 text-sm">
+          {plans.map((p) => (
+            <li key={p.id}>
+              <Link className="underline" href={`/trips/plan/${p.id}`}>{p.brief.idea.slice(0, 80)}</Link>{" "}
+              <span className="text-muted-foreground">
+                {p.status === "ready" ? `${p.routes.length} ${p.routes.length === 1 ? "route" : "routes"} to compare` : p.status === "working" ? "being planned" : "needs another try"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       <div className="grid gap-4 md:grid-cols-2">
         {upcoming.map((t) => {
@@ -36,7 +52,7 @@ export default async function TripsPage({ searchParams }: PageProps<"/trips">) {
             </Link>
           );
         })}
-        {upcoming.length === 0 ? <p className="text-muted-foreground">No trips yet. Plan one below.</p> : null}
+        {upcoming.length === 0 ? <p className="text-muted-foreground">No trips yet.</p> : null}
       </div>
 
       {outstanding.length ? (
@@ -63,7 +79,7 @@ export default async function TripsPage({ searchParams }: PageProps<"/trips">) {
       ) : null}
 
       <Card>
-        <CardHeader><CardTitle>Plan a trip</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Add a trip you&apos;ve already planned</CardTitle></CardHeader>
         <CardContent>
           <form action={createTripAction} className="flex flex-wrap items-end gap-3">
             <Field label="Name"><input name="name" required className={`${inputCls} w-56`} placeholder="Thanksgiving in the Alps" /></Field>

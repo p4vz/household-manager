@@ -418,6 +418,12 @@ fails if `fetch(` is used anywhere else.
 | `www.abingtonpa.gov`, `thrillshare-cmsv2.services.thrillshare.com` | calendar: public iCalendar feeds of Abington Township and the Abington School District for the read-only township layer (keyless GETs of fixed URLs; nothing is sent) |
 | `photospicker.googleapis.com`, `lh3.googleusercontent.com` | kitchen screen slideshow: a member picks photos in Google's Photos picker (`photospicker.mediaitems.readonly`, short-lived token, no refresh token kept); the picked photos are copied once at screen size, encrypted with `DOC_VAULT_KEY`, and the token is revoked. The token is only sent to `lh3.googleusercontent.com` URLs that Google returned for the pick |
 
+Trip planning (`modules/trips/ai-plan.ts`) sends the AI provider the wishes
+typed on the form, dates, departure airports, budget, and travellers only as
+"adult" or "child, age 7". Names are scrubbed from typed text. Card, account,
+document and points data are never part of it. The app never pays: the person
+books on the airline's or hotel's own site (Pavel, 2026-12-31).
+
 The trips hosts receive only a place name or coordinates. No household
 data, names or credentials are sent to them.
 

@@ -5,6 +5,7 @@ import { formatDateRange } from "@/modules/trips/ui/format";
 
 const TABS = [
   ["", "Overview"],
+  ["/plan", "Plan"],
   ["/itinerary", "Itinerary"],
   ["/spend", "Spend"],
   ["/cards", "Which card"],

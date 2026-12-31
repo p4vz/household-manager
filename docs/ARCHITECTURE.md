@@ -88,6 +88,23 @@ These are enforced by `tests/boundaries.test.ts`, which runs in CI.
 2. If module B needs to ask module A something, add a function to A's
    `api.ts` and call it from B.
 
+## Trip planning
+
+`modules/trips/planner.ts` (database) and `planning.ts` (pure rules).
+
+1. A request (`trips_plan_requests`) is answered in the background: a web
+   lookup for current facts, then up to three routes. `checkRoutes()` drops
+   any route whose nights or journeys don't add up.
+2. Choosing a route creates the trip: journeys, stays and key points become
+   itinerary steps with a firmness (fixed, flexible, optional). The time left
+   over becomes open slots (`trips_open_slots`) with options to pick from,
+   for everyone or for two groups.
+3. The Plan tab recomputes `planIssues()` and `bookingOrder()` on each view,
+   so moving a step shows what it breaks. Nothing is moved automatically.
+
+Background work runs in `after()`. An attempt that a restart cut off is
+treated as stale after 12 minutes and can be retried.
+
 ## Finance ingestion
 
 - **SimpleFIN** (`modules/finance/ingest/simplefin.ts`, `sync.ts`). One

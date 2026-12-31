@@ -14,6 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { PlanBrief, PlanRoute } from "./planning";
 
 /**
  * Trip planner data model, ported from the standalone family trip assistant.
@@ -62,6 +63,16 @@ export const tripsTravelers = pgTable("trips_travelers", {
 // Trips, destinations, itinerary
 // ---------------------------------------------------------------------------
 
+export const PACES = ["relaxed", "balanced", "full"] as const;
+export type Pace = (typeof PACES)[number];
+export const SPLITS = ["together", "sometimes", "often"] as const;
+export type Split = (typeof SPLITS)[number];
+
+/** Who is going, without names: "adult" or "child, age 7". Safe to send to the AI provider. */
+export type PartyProfile = { travelers: string[]; glutenFree: boolean };
+
+export type TripPlanning = { pace: Pace; split: Split; mustDos: string | null; avoid: string | null; party: PartyProfile };
+
 export const tripsTrips = pgTable(
   "trips_trips",
   {
@@ -84,6 +95,8 @@ export const tripsTrips = pgTable(
      * permission (src/core/oauth/permissions.ts).
      */
     shareBookingCodes: boolean("share_booking_codes").notNull().default(false),
+    /** What the trip was planned from (pace, splitting up, wishes). Null for trips entered by hand. */
+    planning: jsonb("planning").$type<TripPlanning>(),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("trips_trips_slug_uq").on(t.slug)],
@@ -118,6 +131,10 @@ export type ItineraryKind = (typeof ITINERARY_KINDS)[number];
 export const BOOKING_STATUSES = ["idea", "needs_booking", "booked", "confirmed", "cancelled"] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
+/** How firmly a step is held: fixed key points stay put, flexible ones may move, optional ones may go. */
+export const FIRMNESS = ["fixed", "flexible", "optional"] as const;
+export type Firmness = (typeof FIRMNESS)[number];
+
 export const tripsItineraryItems = pgTable(
   "trips_itinerary_items",
   {
@@ -150,6 +167,9 @@ export const tripsItineraryItems = pgTable(
     bookingUrl: text("booking_url"),
     /** Some operators only open sales a fixed window ahead (OeBB, for one). */
     bookingOpensOn: date("booking_opens_on"),
+    firmness: text("firmness", { enum: FIRMNESS }).notNull().default("flexible"),
+    /** Last day it can be cancelled for a full refund. */
+    freeCancelUntil: date("free_cancel_until"),
     verifyBy: date("verify_by"),
     verifiedAt: ts("verified_at"),
     verifiedNote: text("verified_note"),
@@ -171,6 +191,78 @@ export const tripsItineraryItems = pgTable(
     index("trips_itinerary_trip_idx").on(t.tripId, t.startsAt),
     index("trips_itinerary_status_idx").on(t.tripId, t.bookingStatus),
   ],
+);
+
+// ---------------------------------------------------------------------------
+// Planning: route proposals, and open time with options
+// ---------------------------------------------------------------------------
+
+/** A "plan me a trip" request and the routes proposed for it. */
+export const tripsPlanRequests = pgTable("trips_plan_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  brief: jsonb("brief").$type<PlanBrief>().notNull(),
+  status: text("status", { enum: ["working", "ready", "failed", "used"] }).notNull().default("working"),
+  /** When the current attempt started, so an attempt cut off by a restart can be retried. */
+  startedAt: ts("started_at").notNull().defaultNow(),
+  error: text("error"),
+  routes: jsonb("routes").$type<PlanRoute[]>().notNull().default(sql`'[]'::jsonb`),
+  /** Pages the facts came from. Empty when the web lookup failed, which the page says. */
+  sources: jsonb("sources").$type<{ url: string; title: string | null }[]>().notNull().default(sql`'[]'::jsonb`),
+  tripId: uuid("trip_id").references(() => tripsTrips.id, { onDelete: "set null" }),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export const DAY_PARTS = ["morning", "afternoon", "day", "evening"] as const;
+export type DayPart = (typeof DAY_PARTS)[number];
+
+/** Time deliberately left open. The family picks one of its options on the day. */
+export const tripsOpenSlots = pgTable(
+  "trips_open_slots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => tripsTrips.id, { onDelete: "cascade" }),
+    destinationId: uuid("destination_id").references(() => tripsDestinations.id, { onDelete: "cascade" }),
+    onDate: date("on_date").notNull(),
+    part: text("part", { enum: DAY_PARTS }).notNull(),
+    /** Travellers in group 1 when the family splits up; everyone else is group 2. */
+    groupOne: jsonb("group_one").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+    /** Where and when the two groups meet again. */
+    meetUp: text("meet_up"),
+    ideasStatus: text("ideas_status", { enum: ["none", "working", "ready", "failed"] }).notNull().default("none"),
+    ideasStartedAt: ts("ideas_started_at"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("trips_open_slots_trip_idx").on(t.tripId, t.onDate)],
+);
+
+export const OPTION_MOODS = ["easy", "adventure", "rainy_day", "classic"] as const;
+export type OptionMood = (typeof OPTION_MOODS)[number];
+export const OPTION_SUITS = ["everyone", "older_child", "younger_child", "adults"] as const;
+export type OptionSuits = (typeof OPTION_SUITS)[number];
+
+export const tripsSlotOptions = pgTable(
+  "trips_slot_options",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    slotId: uuid("slot_id")
+      .notNull()
+      .references(() => tripsOpenSlots.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description"),
+    mood: text("mood", { enum: OPTION_MOODS }),
+    suits: text("suits", { enum: OPTION_SUITS }).notNull().default("everyone"),
+    hours: doublePrecision("hours"),
+    /** Estimate for the whole family, USD. */
+    cost: money("cost"),
+    bookAhead: boolean("book_ahead").notNull().default(false),
+    /** Who picked it: everyone, or one of the two groups. Null while it is only an option. */
+    pickedFor: text("picked_for", { enum: ["all", "one", "two"] }),
+    source: text("source", { enum: ["claude", "person"] }).notNull().default("person"),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("trips_slot_options_slot_idx").on(t.slotId)],
 );
 
 // ---------------------------------------------------------------------------
