@@ -610,6 +610,51 @@ export async function pointsOutlook(viewer: Viewer, today: string) {
   };
 }
 
+/**
+ * The household's credit cards by the name shown on Accounts, which both
+ * members see, with the points each earns. `currency` is null when the card
+ * isn't linked to the catalog; cash back cards say so. No spending.
+ */
+export async function householdRewardCards(): Promise<{ name: string; currency: string | null }[]> {
+  const [cards, profiles, catalog] = await Promise.all([
+    listCreditCards(),
+    db().select({ accountId: financeCardProfiles.accountId, productId: financeCardProfiles.catalogProductId, rewardType: financeCardProfiles.rewardType }).from(financeCardProfiles),
+    listCatalog(),
+  ]);
+  return cards.map((c) => {
+    const p = profiles.find((x) => x.accountId === c.accountId);
+    const terms = catalog.find((x) => x.id === p?.productId)?.terms;
+    return { name: c.name, currency: terms ? (terms.rewardCurrency ?? "cash back") : p?.rewardType === "cashback" ? "cash back" : null };
+  });
+}
+
+export type EarnAdvice = {
+  /** The points card that earns most here, by what its points are worth. */
+  points: { card: string; points: number } | null;
+  /** Set when another card is the better choice: a sign-up bonus to finish, or more value in cash back. */
+  instead: { card: string; why: "bonus" | "cash" } | null;
+};
+
+/** Which held card earns the most points on each purchase, by the cards' own rules. */
+export async function earnAdvice(viewer: Viewer, purchases: Parameters<typeof planCardsForPurchases>[1], today = new Date()): Promise<Map<string, EarnAdvice>> {
+  const [plan, cards] = await Promise.all([planCardsForPurchases(viewer, purchases, today), loadAuditCards(viewer)]);
+  const byId = new Map(cards.map((c) => [c.accountId, c]));
+  return new Map(
+    plan.purchases.map((p) => {
+      const best = p.options.filter((o) => byId.get(o.accountId)?.rewardType === "points").sort((a, b) => b.cents - a.cents)[0];
+      const unit = best ? byId.get(best.accountId)!.centsPerUnit : 0;
+      const top = p.recommended;
+      return [
+        p.ref,
+        {
+          points: best && unit > 0 ? { card: best.card, points: Math.round(best.cents / unit) } : null,
+          instead: best && top.accountId === best.accountId ? null : p.reason === "bonus" ? { card: top.card, why: "bonus" } : !best || top.cents > best.cents + 1 ? { card: top.card, why: "cash" } : null,
+        },
+      ];
+    }),
+  );
+}
+
 function addMonthsIso(iso: string, n: number): string {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCMonth(d.getUTCMonth() + n);

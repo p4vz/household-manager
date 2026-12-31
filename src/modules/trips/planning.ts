@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { addDays } from "@/core/time/zoned";
 import type { BookingStatus, DayPart, Firmness, ItineraryKind, Pace, PartyProfile, Split } from "./schema";
+import { ANY_TIME, nightsRange, type WhenDials } from "./when";
 import { localDay, nightsBetween, tripDays, zonedToUtc } from "./ui/format";
 
 /**
@@ -15,14 +16,20 @@ import { localDay, nightsBetween, tripDays, zonedToUtc } from "./ui/format";
 
 export const TRIP_TYPES = ["explore", "resort", "either"] as const;
 
-/** Only idea, earliest, latest and nights are asked for; the rest has defaults. */
+export const DISTANCES = ["any", "drive", "short_flight", "long_flight"] as const;
+export const PRIORITIES = ["balance", "price", "easy_travel", "weather", "points"] as const;
+
+/** Every dial is optional and has a default. */
 export type PlanBrief = {
   idea: string;
   tripType: (typeof TRIP_TYPES)[number];
-  earliest: string;
-  latest: string;
-  nights: number;
+  when: WhenDials;
   flyFrom: string;
+  distance: (typeof DISTANCES)[number];
+  priority: (typeof PRIORITIES)[number];
+  /** Places to sleep. Null: whatever suits. */
+  bases: number | null;
+  nonstop: boolean;
   budget: number | null;
   pace: Pace;
   split: Split;
@@ -33,9 +40,75 @@ export type PlanBrief = {
   party: PartyProfile;
 };
 
+/** Requests saved before dates became loose had a first day, a last day and a fixed number of nights. */
+type OldBrief = Omit<PlanBrief, "when" | "distance" | "priority" | "bases" | "nonstop"> & { earliest: string; latest: string; nights: number };
+
+export function readBrief(b: PlanBrief | OldBrief): PlanBrief {
+  if ("when" in b) return b;
+  const { earliest, latest, nights, ...rest } = b;
+  const slack = Math.max(0, nightsBetween(earliest, latest) - nights);
+  const plusMinus = Math.ceil(slack / 2);
+  return {
+    ...rest,
+    when: { ...ANY_TIME, mode: "around", around: addDays(earliest, Math.floor(slack / 2)), plusMinus, days: nights + 1, daysPlusMinus: 0 },
+    distance: "any",
+    priority: "balance",
+    bases: null,
+    nonstop: false,
+  };
+}
+
 /** "10 July 2027": the scrubber would take an ISO date for an account number. */
 export function dateInWords(iso: string): string {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+// ---------------------------------------------------------------------------
+// Ideas: the wide end of the funnel
+// ---------------------------------------------------------------------------
+
+export const IdeasSchema = z.object({
+  ideas: z.array(
+    z.object({
+      title: z.string().describe("Short and concrete, e.g. \"Lakes and mountain trains in Switzerland\""),
+      where: z.string().describe("Region and country"),
+      style: z.enum(["explore", "resort", "mix"]),
+      summary: z.string().describe("Two sentences on what the days would be like"),
+      highlights: z.array(z.string()).describe("Three key points to build around"),
+      tradeOff: z.string(),
+      bestTime: z.string().describe("When in their window it is best, and why, in one sentence"),
+      suggestedLeave: z.string().describe("A good leaving date inside their window, YYYY-MM-DD"),
+      days: z.number().int().describe("Days away that suit it, counting both travel days"),
+      travelHours: z.number().describe("Door to door, one way"),
+      costLow: z.number().describe("USD, the whole family, everything included"),
+      costHigh: z.number(),
+      airport: z.string().describe("IATA code of the airport to fly into, or an empty string when driving"),
+      glutenFree: z.string().describe("How a coeliac traveller would manage, or an empty string"),
+    }),
+  ),
+});
+
+/** Kept options stay in the next round; dropped ones tell Claude what not to repeat. */
+export type Mark = "keep" | "drop" | null;
+export type PlanIdea = z.infer<typeof IdeasSchema>["ideas"][number] & { id: string; mark: Mark };
+
+const airport = (s: string | undefined) => (s && /^[A-Z]{3}$/.test(s.trim().toUpperCase()) ? s.trim().toUpperCase() : "");
+const isoDay = (s: string | undefined) => (s && z.iso.date().safeParse(s).success ? s : "");
+
+export function checkIdeas(ideas: z.infer<typeof IdeasSchema>["ideas"]): Omit<PlanIdea, "id" | "mark">[] {
+  return ideas
+    .filter((i) => i.title.trim() && i.where.trim())
+    .map((i) => ({
+      ...i,
+      days: Math.max(1, i.days),
+      highlights: i.highlights.slice(0, 4),
+      travelHours: Math.max(0, i.travelHours),
+      costLow: Math.max(0, Math.round(Math.min(i.costLow, i.costHigh))),
+      costHigh: Math.max(0, Math.round(Math.max(i.costLow, i.costHigh))),
+      airport: airport(i.airport),
+      suggestedLeave: isoDay(i.suggestedLeave),
+    }))
+    .slice(0, 8);
 }
 
 // ---------------------------------------------------------------------------
@@ -50,6 +123,9 @@ export const RoutesSchema = z.object({
       title: z.string(),
       summary: z.string(),
       tradeOff: z.string().describe("The main reason not to choose this route"),
+      airport: z.string().describe("IATA code of the airport they fly into, or an empty string when driving"),
+      suggestedLeave: z.string().describe("A good leaving date inside their window, YYYY-MM-DD"),
+      whyThen: z.string().describe("Why that date: price, crowds, weather or opening times. One sentence"),
       arrivalDay: z.number().int().describe("0 if they reach the first stop on the day they leave home, 1 after an overnight journey"),
       costLow: z.number().describe("USD, the whole family, everything included"),
       costHigh: z.number(),
@@ -85,6 +161,12 @@ export const RoutesSchema = z.object({
 });
 
 export type PlanRoute = z.infer<typeof RoutesSchema>["routes"][number];
+export type SavedRoute = PlanRoute & { id: string; mark: Mark };
+
+/** Routes saved before the funnel have no id, mark, airport or suggested date. */
+export function readRoute(r: PlanRoute | SavedRoute, i: number): SavedRoute {
+  return { ...{ id: String(i), mark: null, airport: "", suggestedLeave: "", whyThen: "" }, ...r };
+}
 
 const positive = (n: number | null): number | null => (n != null && Number.isFinite(n) && n > 0 ? Math.round(n) : null);
 
@@ -98,11 +180,13 @@ export function routeTravelHours(r: PlanRoute): number {
 
 /**
  * Keeps only routes that hang together: real stops, a leg into each and one
- * home, and the length that was asked for. Key points on travel days or
- * outside the trip are dropped rather than guessed at.
+ * home. Key points on travel days or outside the trip are dropped rather
+ * than guessed at. The length is a wish: routes that meet it win, but if
+ * none does, the nearest ones are shown rather than nothing.
  */
-export function checkRoutes(routes: PlanRoute[], nights: number): PlanRoute[] {
-  return routes
+export function checkRoutes(routes: PlanRoute[], length: { min: number; max: number }): PlanRoute[] {
+  const off = (r: PlanRoute) => Math.max(length.min - routeNights(r), routeNights(r) - length.max, 0);
+  const sound = routes
     .map((r): PlanRoute => {
       const arrivalDay = r.arrivalDay >= 1 ? 1 : 0;
       const stops = r.stops.filter((s) => s.place.trim() && s.nights > 0).map((s) => ({ ...s, stayPerNight: positive(s.stayPerNight) }));
@@ -110,6 +194,8 @@ export function checkRoutes(routes: PlanRoute[], nights: number): PlanRoute[] {
       return {
         ...r,
         arrivalDay,
+        airport: airport(r.airport),
+        suggestedLeave: isoDay(r.suggestedLeave),
         stops,
         costLow: Math.max(0, Math.round(Math.min(r.costLow, r.costHigh))),
         costHigh: Math.max(0, Math.round(Math.max(r.costLow, r.costHigh))),
@@ -117,8 +203,28 @@ export function checkRoutes(routes: PlanRoute[], nights: number): PlanRoute[] {
         keyPoints: r.keyPoints.filter((k) => k.day >= arrivalDay && k.day < last).map((k) => ({ ...k, cost: positive(k.cost) })),
       };
     })
-    .filter((r) => r.stops.length > 0 && r.legs.length === r.stops.length + 1 && routeNights(r) === nights)
-    .slice(0, 3);
+    .filter((r) => r.stops.length > 0 && r.legs.length === r.stops.length + 1);
+  const best = Math.min(...sound.map(off));
+  return sound.filter((r) => off(r) === best).slice(0, 4);
+}
+
+/**
+ * The same route with a different number of nights in each place. Key
+ * points move with the place they are in; ones that no longer fit go.
+ */
+export function withNights(route: PlanRoute, nights: number[]): PlanRoute {
+  const stops = route.stops.map((s, i) => ({ ...s, nights: Math.min(30, Math.max(1, Math.round(nights[i] ?? s.nights))) }));
+  const starts = (list: { nights: number }[]) => list.map((_, i) => route.arrivalDay + list.slice(0, i).reduce((n, s) => n + s.nights, 0));
+  const [before, after] = [starts(route.stops), starts(stops)];
+  return {
+    ...route,
+    stops,
+    keyPoints: route.keyPoints.flatMap((k) => {
+      const at = before.findLastIndex((d) => d <= k.day);
+      const into = k.day - before[at];
+      return at >= 0 && into < stops[at].nights ? [{ ...k, day: after[at] + into }] : [];
+    }),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -384,11 +490,9 @@ export function bookingOrder<T extends OrderStep>(steps: T[], today: string) {
   };
 }
 
-/** Latest day they can leave and still be home by the end of the window. */
-export function latestStart(brief: Pick<PlanBrief, "latest" | "nights">): string {
-  return addDays(brief.latest, -brief.nights);
-}
-
-export function fitsWindow(brief: Pick<PlanBrief, "earliest" | "latest" | "nights">): boolean {
-  return nightsBetween(brief.earliest, brief.latest) >= brief.nights;
+/** Whether a route is as long as they wanted, for a note on the page. */
+export function lengthNote(route: PlanRoute, when: WhenDials): string | null {
+  const { min, max } = nightsRange(when);
+  const n = routeNights(route);
+  return when.days == null || (n >= min && n <= max) ? null : n < min ? "Shorter than you asked for." : "Longer than you asked for.";
 }
