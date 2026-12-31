@@ -282,7 +282,7 @@ export function ShoppingPanel({
     if (Date.now() - lastDragEnd.current < 300) return;
     void run((b) => toggleItem(b, id, checked), () => actions.setChecked({ id, checked }));
   };
-  const add = (input: { name: string; store: string; listId: string }) =>
+  const add = (input: { name: string; store: string; listId?: string }) =>
     void run((b) => addItem(b, input, `tmp-${Math.random().toString(36).slice(2)}`), () => actions.add(input));
   const storesUp = (list: ShoppingList, sectionId: string, delta: -1 | 1) => {
     const ids = nudge(
@@ -387,7 +387,7 @@ export function ShoppingPanel({
       }
     >
       <QuickAdd board={board} twoRows={Boolean(member)} onAdd={add} onNewList={() => setNewList(true)}>
-        {member ? (
+        {member && board.lists.length ? (
           <button type="button" className={`${compactTap} border ${editing ? "bg-slate-900 text-white" : ""}`} onClick={() => setEditing(!editing)} aria-pressed={editing} aria-label={editing ? "Done editing" : "Edit lists"} title={editing ? "Done editing" : "Edit lists"}>
             {editing ? "Done" : "✎"}
           </button>
@@ -403,7 +403,7 @@ export function ShoppingPanel({
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pb-2">
         {board.lists.length === 0 ? (
           <div className="space-y-3 rounded-xl border border-dashed border-slate-300 p-4 text-center">
-            <p className="opacity-70">No lists right now. Start one:</p>
+            <p className="opacity-70">No lists right now. Add an item above, or start one:</p>
             <TemplateButtons board={board} onPick={(templateId) => void run((b) => b, () => actions.createList({ templateId }))} />
             <button type="button" className={`${tap} border`} onClick={() => setNewList(true)}>
               ＋ Blank list
@@ -535,7 +535,7 @@ const listLabel = (l: ShoppingList) => (l.sections.length === 1 ? flatListTitle(
 const compactTap = "min-h-11 min-w-11 shrink-0 rounded-lg px-2.5 text-sm font-medium active:scale-95 transition-transform select-none";
 const compactField = "min-h-11 rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100";
 
-function QuickAdd({ board, twoRows, onAdd, onNewList, children }: { board: ShoppingBoard; /** Phone view: the item and Add on their own line, the rest under it. */ twoRows: boolean; onAdd: (i: { name: string; store: string; listId: string }) => void; onNewList: () => void; children?: ReactNode }) {
+function QuickAdd({ board, twoRows, onAdd, onNewList, children }: { board: ShoppingBoard; /** Phone view: the item and Add on their own line, the rest under it. */ twoRows: boolean; onAdd: (i: { name: string; store: string; listId?: string }) => void; onNewList: () => void; children?: ReactNode }) {
   const [name, setName] = useState("");
   const [store, setStore] = useState("");
   const [listId, setListId] = useState("");
@@ -543,7 +543,7 @@ function QuickAdd({ board, twoRows, onAdd, onNewList, children }: { board: Shopp
   const oneStore = list && list.sections.length === 1 ? list.sections[0].store : null;
   const storeValue = oneStore ?? (store || list?.sections[0]?.store || board.stores[0] || "");
   const addButton = (
-    <button type="submit" className={`${compactTap} bg-sky-600 text-white`} disabled={!list}>
+    <button type="submit" className={`${compactTap} bg-sky-600 text-white`}>
       Add
     </button>
   );
@@ -554,12 +554,13 @@ function QuickAdd({ board, twoRows, onAdd, onNewList, children }: { board: Shopp
         e.preventDefault();
         const n = name.trim();
         const s = storeValue.trim();
-        if (!n || !s || !list) return;
+        if (!n || !s) return;
         setName("");
-        onAdd({ name: n, store: s, listId: list.id });
+        // With no list, the first item starts one.
+        onAdd({ name: n, store: s, listId: list?.id });
       }}
     >
-      <input className={`${compactField} min-w-0 ${twoRows ? "flex-[1_1_calc(100%-4.5rem)]" : "flex-[2_1_9rem]"}`} placeholder="Add item…" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} disabled={!list} />
+      <input className={`${compactField} min-w-0 ${twoRows ? "flex-[1_1_calc(100%-4.5rem)]" : "flex-[2_1_9rem]"}`} placeholder="Add item…" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
       {twoRows ? addButton : null}
       {board.lists.length > 1 ? (
         <select className={`${compactField} min-w-0 flex-[1_1_9rem]`} value={list?.id} onChange={(e) => setListId(e.target.value)} aria-label="List">
@@ -573,7 +574,7 @@ function QuickAdd({ board, twoRows, onAdd, onNewList, children }: { board: Shopp
       {/* A list with one store is that store ("Weekly Sam's Club"): no separate store box. */}
       {list && list.sections.length === 1 ? null : (
         <>
-          <input className={`${compactField} min-w-0 flex-[1_1_7.5rem]`} list="shopping-stores" placeholder="Store" aria-label="Store" value={storeValue} maxLength={40} onChange={(e) => setStore(e.target.value)} disabled={!list} />
+          <input className={`${compactField} min-w-0 flex-[1_1_7.5rem]`} list="shopping-stores" placeholder="Store" aria-label="Store" value={storeValue} maxLength={40} onChange={(e) => setStore(e.target.value)} />
           <datalist id="shopping-stores">
             {board.stores.map((s) => (
               <option key={s} value={s} />

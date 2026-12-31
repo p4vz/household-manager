@@ -38,7 +38,13 @@ export function toggleItem(b: ShoppingBoard, itemId: string, checked: boolean): 
   }));
 }
 
-export function addItem(b: ShoppingBoard, input: { name: string; store: string; listId: string }, tempId: string): ShoppingBoard {
+export function addItem(b: ShoppingBoard, input: { name: string; store: string; listId?: string }, tempId: string): ShoppingBoard {
+  // No list yet: the server starts one called "Shopping" (defaultListId in shopping.ts), so show the same.
+  if (!input.listId) {
+    const id = `tmp-list-${tempId}`;
+    const list = { id, name: "Shopping", deferredUntil: null, sections: [] };
+    return addItem({ ...b, lists: [...b.lists, list] }, { ...input, listId: id }, tempId);
+  }
   return {
     ...b,
     lists: b.lists.map((l) => {
