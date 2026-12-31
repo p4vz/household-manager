@@ -31,6 +31,8 @@ export type PlanBrief = {
   bases: number | null;
   nonstop: boolean;
   budget: number | null;
+  /** The most they would pay for everyone's flights. Null: judge by the usual price. */
+  maxFare?: number | null;
   pace: Pace;
   split: Split;
   maxTravelHours: number | null;
@@ -38,6 +40,8 @@ export type PlanBrief = {
   mustDos: string | null;
   avoid: string | null;
   party: PartyProfile;
+  /** Whose tastes count. Missing while no travellers are on file. */
+  travelerIds?: string[];
 };
 
 /** Requests saved before dates became loose had a first day, a last day and a fixed number of nights. */

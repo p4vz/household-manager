@@ -167,7 +167,7 @@ export default async function DiningPage({ params, searchParams }: PageProps<"/t
                 <form action={importPastedPlacesAction} className="mt-2 space-y-2">
                   <input type="hidden" name="destinationId" value={d.id} />
                   <input type="hidden" name="back" value={back} />
-                  <textarea name="pasted" className={`${textareaCls} w-full`} placeholder={"One per line: Name | address | dedicated | notes"} />
+                  <Field label="Places"><textarea name="pasted" className={`${textareaCls} w-full`} placeholder={"One per line: Name | address | dedicated | notes"} /></Field>
                   <Button size="sm" variant="outline">Import</Button>
                 </form>
               </details>

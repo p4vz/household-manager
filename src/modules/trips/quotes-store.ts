@@ -41,7 +41,7 @@ export function partyCounts(travelers: string[]): Party {
 type FlightPrice = NonNullable<RoutePrices["flight"]>;
 
 /** The total for these dates, after making sure it is for everyone and not per person. */
-async function fareOn(q: FlightQuery): Promise<{ total: number; detail: string; url: string } | { error: string }> {
+export async function fareOn(q: FlightQuery): Promise<{ total: number; detail: string; url: string; airline: string; typicalLow: number | null } | { error: string }> {
   const ask = async (query: FlightQuery) => {
     const a = await serpSearch(searchParams(query));
     return "error" in a ? a.error : readQuote(query, a.body);
@@ -54,7 +54,7 @@ async function fareOn(q: FlightQuery): Promise<{ total: number; detail: string; 
     if (typeof one === "string") return { error: `A fare came back, but it couldn't be confirmed as the price for all ${people}. ${one}` };
     if (!isPartyTotal(quote.price, one.price, people)) return { error: `The fare found may be per person, so it isn't shown as a total. Look it up on Google Flights.` };
   }
-  return { total: quote.price, detail: `${quote.detail}, for ${people === 1 ? "one" : `all ${people}`}`, url: quote.url };
+  return { total: quote.price, detail: `${quote.detail}, for ${people === 1 ? "one" : `all ${people}`}`, url: quote.url, airline: quote.detail.replace(/,? ?(nonstop|\d stops?)$/, ""), typicalLow: quote.typicalLow };
 }
 
 async function flightFor(route: SavedRoute, brief: PlanBrief, party: Party, today: string): Promise<{ leave: string; flight: FlightPrice | null }> {
@@ -72,7 +72,7 @@ async function flightFor(route: SavedRoute, brief: PlanBrief, party: Party, toda
   if (route.leave) {
     let f = await fare(home, route.leave, true);
     if ("error" in f && !brief.nonstop) f = await fare(home, route.leave, false);
-    return { leave: route.leave, flight: "error" in f ? f : { ...f, from: home.join(", "), otherDates: [] } };
+    return { leave: route.leave, flight: "error" in f ? f : { total: f.total, detail: f.detail, url: f.url, from: home.join(", "), otherDates: [] } };
   }
 
   const range = calendarRange(windows, route.suggestedLeave, today);
@@ -94,10 +94,10 @@ async function flightFor(route: SavedRoute, brief: PlanBrief, party: Party, toda
   const f = await fare([best.from], best.leave, nonstop);
   if ("error" in f) return { leave: best.leave, flight: f };
   const otherDates = days.filter((d, i) => d.leave !== best.leave && days.findIndex((x) => x.leave === d.leave) === i).slice(0, 3).map(({ leave, price }) => ({ leave, price }));
-  return { leave: best.leave, flight: { ...f, from: best.from, otherDates } };
+  return { leave: best.leave, flight: { total: f.total, detail: f.detail, url: f.url, from: best.from, otherDates } };
 }
 
-async function staysFor(place: string, checkIn: string, checkOut: string, party: Party): Promise<RoutePrices["stays"][number]> {
+export async function staysFor(place: string, checkIn: string, checkOut: string, party: Party): Promise<RoutePrices["stays"][number]> {
   const a = await serpSearch(staysParams(place, checkIn, checkOut, party));
   if ("error" in a) return a;
   const options = readStays(a.body, place);
@@ -133,6 +133,10 @@ export async function findStays(itemId: string, now = new Date()): Promise<void>
   const place = at ? [at.name, at.country].filter(Boolean).join(", ") : step.title.replace(/^stay in /i, "");
   const found = await staysFor(place, checkIn, checkOut, trip?.planning ? partyCounts(trip.planning.party.travelers) : await partyFor(checkIn));
   const row = { checkedOn: today, checkIn, checkOut, options: "options" in found ? found.options : [], error: "error" in found ? found.error : null };
+  await saveStays(itemId, row);
+}
+
+export async function saveStays(itemId: string, row: Omit<typeof tripsStayOptions.$inferInsert, "itemId">) {
   await db().insert(tripsStayOptions).values({ itemId, ...row }).onConflictDoUpdate({ target: tripsStayOptions.itemId, set: row });
 }
 

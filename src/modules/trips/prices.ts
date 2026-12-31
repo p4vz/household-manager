@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CarQuery, RailQuery } from "./ground";
 
 /**
  * Watching cash prices for flights and hotels. Pure code: what to ask for,
@@ -20,12 +21,18 @@ export const HotelQuerySchema = z
   .refine((q) => q.checkOut > q.checkIn, "Check-out has to be after check-in");
 export type FlightQuery = z.infer<typeof FlightQuerySchema>;
 export type HotelQuery = z.infer<typeof HotelQuerySchema>;
-export type PriceQuery = FlightQuery | HotelQuery;
+/** Somewhere good to sleep in a place, before a hotel is chosen. */
+export type StayQuery = { kind: "stay"; place: string; checkIn: string; checkOut: string; adults: number; childAges: number[] };
+export type PriceQuery = FlightQuery | HotelQuery | StayQuery | CarQuery | RailQuery;
 
-export const startsOn = (q: PriceQuery) => (q.kind === "flight" ? q.depart : q.checkIn);
+export function startsOn(q: PriceQuery): string {
+  if (q.kind === "flight") return q.depart;
+  if (q.kind === "car") return q.pickUp;
+  return q.kind === "rail" ? q.on : q.checkIn;
+}
 
 /** The search as SerpApi takes it, without the key. */
-export function searchParams(q: PriceQuery): Record<string, string> {
+export function searchParams(q: FlightQuery | HotelQuery): Record<string, string> {
   const common = { currency: "USD", gl: "us", hl: "en", adults: String(q.adults) };
   if (q.kind === "flight") {
     // Under two flies on a lap. Google only takes counts, not ages.
@@ -86,7 +93,7 @@ export function sameHotel(asked: string, found: string): boolean {
 }
 
 /** The cheapest match in an answer, or a sentence saying why there is none. */
-export function readQuote(q: PriceQuery, body: unknown): Quote | string {
+export function readQuote(q: FlightQuery | HotelQuery, body: unknown): Quote | string {
   if (q.kind === "flight") {
     const a = FlightsAnswer.safeParse(body);
     if (!a.success) return "The answer could not be read.";

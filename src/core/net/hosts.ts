@@ -42,8 +42,10 @@ export const STATIC_OUTBOUND_HOSTS = [
   "api.audd.io",
   // Lyrics tab: LRCLIB lyrics (keyless; only the song title and artist are sent)
   "lrclib.net",
-  // Trips: flight and hotel prices from Google, for watched searches (airports, hotel, dates, ages)
+  // Trips: flight, hotel, car and train prices, for watched searches (airports, towns, hotel, dates, ages)
   "serpapi.com",
+  // Trips: Omio's public route pages, only for the ids of two towns (keyless; only their names are sent)
+  "www.omio.com",
 ] as const;
 
 export const OUTBOUND_HOSTS: ReadonlySet<string> = new Set<string>(STATIC_OUTBOUND_HOSTS);

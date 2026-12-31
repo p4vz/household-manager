@@ -8,13 +8,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { requireUserOrRedirect } from "@/core/auth/guard";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { viewerFromLabel } from "@/modules/finance/api";
-import { bestCards, cardPerks, describeWhen, getPlanRequest, isStale, listPlanMessages, planNextStep, pricesReady, routeCosts, isPricing, type PlanIdea } from "@/modules/trips/api";
-import { ErrorBanner, textareaCls } from "@/modules/trips/ui/form";
+import { bestCards, cardPerks, describeWhen, getPlanRequest, isStale, listPlanMessages, planNextStep, pricesReady, routeCosts, isPricing, planFares, type PlanIdea } from "@/modules/trips/api";
+import { FareList } from "@/modules/trips/ui/fare-list";
+import { FormFeedback } from "@/modules/trips/ui/feedback";
+import { ErrorBanner, Field, textareaCls } from "@/modules/trips/ui/form";
 import { IdeaCard } from "@/modules/trips/ui/idea-card";
-import { PlanDials, dialValues } from "@/modules/trips/ui/plan-dials";
+import { DIAL_NAMES, PlanDials, dialValues } from "@/modules/trips/ui/plan-dials";
 import { RouteCard } from "@/modules/trips/ui/route-card";
 import { RefreshWhileWorking } from "@/modules/trips/ui/refresh-while-working";
-import { adjustRouteAction, changeDialsAction, chooseRouteAction, deletePlanAction, markOptionAction, nextRoundAction, sayInPlanAction, showStageAction } from "../../actions";
+import { adjustRouteAction, bookFareAction, changeDialsAction, feedbackAction, hideFareAction, lookForFaresAction, planAroundFareAction, watchFaresAction, chooseRouteAction, deletePlanAction, markOptionAction, nextRoundAction, sayInPlanAction, showStageAction } from "../../actions";
 
 const WORKING = {
   ideas: "Claude is looking up places, flights and seasons, then picking ideas. This usually takes a few minutes. You can leave this page and come back.",
@@ -38,10 +40,11 @@ export default async function NarrowDownPage({ params, searchParams }: PageProps
   const viewer = viewerFromLabel(user.owner);
   const today = zonedParts(new Date(), householdTimeZone()).date;
   const costs = new Map(routes.map((r) => [r.id, routeCosts(r)]));
-  const [messages, perks, canPrice, cards] = await Promise.all([
+  const [messages, perks, canPrice, fares, cards] = await Promise.all([
     listPlanMessages(id),
     cardPerks(),
     pricesReady(),
+    planFares(request, today),
     bestCards(viewer, [...TYPICAL, ...(stage === "routes" ? routes.flatMap((r) => costs.get(r.id)!.lines.map((l) => ({ ...l, ref: `${r.id}:${l.ref}` }))) : [])], today),
   ]);
   const back = `/trips/plan/${id}`;
@@ -89,6 +92,7 @@ export default async function NarrowDownPage({ params, searchParams }: PageProps
           <form action={changeDialsAction} className="mt-4 space-y-4">
             {hidden}
             <PlanDials key={JSON.stringify(brief)} start={dialValues(brief)} today={today} open />
+            <FormFeedback ask={feedbackAction} about="trip" label="Get feedback on this" names={DIAL_NAMES} />
             <SubmitButton pending="Saving…" className={buttonVariants({ size: "sm" })}>Save</SubmitButton>
             <p className="text-xs text-muted-foreground">Saved dials count from the next round on. What is below stays.</p>
           </form>
@@ -132,6 +136,19 @@ export default async function NarrowDownPage({ params, searchParams }: PageProps
           </form>
         </div>
       ) : null}
+
+      {used || brief.distance === "drive" ? null : (
+        <FareList
+          requestId={id}
+          back={back}
+          fares={fares}
+          limit={brief.maxFare ?? null}
+          people={brief.party.travelers.length}
+          ready={canPrice}
+          busy={working}
+          actions={{ look: lookForFaresAction, watch: watchFaresAction, hide: hideFareAction, around: planAroundFareAction, book: bookFareAction }}
+        />
+      )}
 
       <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
         {open.map((o) =>
@@ -185,7 +202,7 @@ export default async function NarrowDownPage({ params, searchParams }: PageProps
             {used ? null : (
               <form action={sayInPlanAction} className="space-y-2" key={messages.length}>
                 {hidden}
-                <textarea name="text" required maxLength={1500} aria-label="Message" className={`${textareaCls} w-full`} placeholder="Less walking, and what if we went a week later?" />
+                <Field label="Your message"><textarea name="text" required maxLength={1500} className={`${textareaCls} w-full`} placeholder="Less walking, and what if we went a week later?" /></Field>
                 <SubmitButton pending="Sending…" className={buttonVariants({ size: "sm" })}>Send</SubmitButton>
               </form>
             )}

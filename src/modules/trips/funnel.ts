@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, ne, type InferSelectModel } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ne, type InferSelectModel } from "drizzle-orm";
 import { db } from "@/core/db/client";
 import { addDays, householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { householdRewardCards } from "@/modules/finance/api";
@@ -11,6 +11,7 @@ import {
   addOptions,
   checkIdeas,
   checkRoutes,
+  dateInWords,
   noonOn,
   readBrief,
   readRoute,
@@ -26,9 +27,11 @@ import {
   type SavedRoute,
 } from "./planning";
 import { listPointsBalances } from "./points-store";
-import { bestLeave, loungeAccess, pricedRoute, reachablePrograms, routeCosts } from "./quotes";
+import { bestLeave, loungeAccess, pricedRoute, homeAirports, isRoundTrip, reachablePrograms, routeCosts } from "./quotes";
 import { canPriceUnasked, priceRoute } from "./quotes-store";
+import { tasteNotes } from "./tastes-store";
 import {
+  tripsFareFinds,
   tripsItineraryItems,
   tripsOpenSlots,
   tripsPlanMessages,
@@ -46,7 +49,7 @@ import { leaveWindows, monthsAhead, nightsRange } from "./when";
  * is there; nothing is thrown away.
  */
 
-export type PlanInput = Omit<PlanBrief, "party"> & {
+export type PlanInput = Omit<PlanBrief, "party" | "travelerIds"> & {
   /** Who is going, from the travellers list. */
   travelerIds: string[];
   /** Used only while the travellers list is empty. */
@@ -84,7 +87,7 @@ export async function startPlan({ travelerIds, adults, childAges, ...input }: Pl
   if (party.travelers.length === 0) throw new Error("Choose who is going");
   const [row] = await db()
     .insert(requests)
-    .values({ brief: { ...input, party }, stage: "ideas", job: { kind: "ideas" }, startedAt: new Date() })
+    .values({ brief: { ...input, party, travelerIds }, stage: "ideas", job: { kind: "ideas" }, startedAt: new Date() })
     .returning({ id: requests.id });
   return row.id;
 }
@@ -108,7 +111,7 @@ export async function listPlanMessages(requestId: string) {
 }
 
 /** The dials, any time. Nothing runs until they ask for more. */
-export async function changeDials(id: string, dials: Partial<Omit<PlanBrief, "party">>) {
+export async function changeDials(id: string, dials: Partial<Omit<PlanBrief, "party" | "travelerIds">>) {
   await edit(id, (r) => ({ brief: { ...r.brief, ...dials } }));
 }
 
@@ -154,8 +157,17 @@ export async function cardPerks() {
 }
 
 async function contextFor(id: string): Promise<PlanContext> {
-  const [perks, messages] = await Promise.all([cardPerks(), listPlanMessages(id)]);
+  const [request] = await db().select().from(requests).where(eq(requests.id, id));
+  const [perks, messages, tastes, fares] = await Promise.all([
+    cardPerks(),
+    listPlanMessages(id),
+    // An empty list: nobody was on file when this was asked, so everyone counts.
+    tasteNotes(request?.brief.travelerIds?.length ? request.brief.travelerIds : null),
+    db().select().from(tripsFareFinds).where(and(eq(tripsFareFinds.requestId, id), eq(tripsFareFinds.hidden, false), gte(tripsFareFinds.leave, todayHere()))).orderBy(desc(tripsFareFinds.confirmed), asc(tripsFareFinds.price)).limit(8),
+  ]);
   return {
+    tastes,
+    faresFound: fares.map((f) => ({ to: [f.place, f.country].filter(Boolean).join(", "), from: f.from, leave: dateInWords(f.leave), home: dateInWords(f.back), totalUsd: f.price, stops: f.stops, sure: f.confirmed })),
     pointsPrograms: perks.programs.map((p) => p.label),
     loungeAccess: [...new Set(perks.lounges.map((l) => l.lounges))],
     chat: messages.slice(-12).map((m) => ({ from: m.from === "claude" ? "planner" : "family", text: m.text })),
@@ -300,6 +312,7 @@ export function dialsFrom(brief: PlanBrief, d: ChatAnswer["dials"], today: strin
     ...brief,
     when: around ? { ...when, mode: "around", around } : months.length ? { ...when, mode: "months", months } : when,
     budget: within(d.budget, 1, 1_000_000) ?? brief.budget,
+    maxFare: within(d.maxFare, 1, 1_000_000) ?? brief.maxFare ?? null,
     nonstop: d.nonstopOnly ?? brief.nonstop,
     maxTravelHours: within(d.maxTravelHours, 1, 40) ?? brief.maxTravelHours,
     bases: within(d.bases, 1, 10) ?? brief.bases,
@@ -376,7 +389,9 @@ export async function chooseRoute(requestId: string, routeId: string, startDate:
   let made: string | null = null;
   try {
     const stops = routeStops(route, startDate);
-    const planning: TripPlanning = { pace: brief.pace, split: brief.split, mustDos: brief.mustDos, avoid: brief.avoid, party: brief.party };
+    const from = picked.prices?.flight && "from" in picked.prices.flight ? homeAirports(picked.prices.flight.from) : homeAirports(brief.flyFrom);
+    const fly = isRoundTrip(route) && from.length ? { from, to: route.airport, nonstop: brief.nonstop, maxFare: brief.maxFare ?? null } : null;
+    const planning: TripPlanning = { pace: brief.pace, split: brief.split, mustDos: brief.mustDos, avoid: brief.avoid, party: brief.party, travelerIds: brief.travelerIds, fly };
     const trip = await createTripWithStops({
       name: route.title.slice(0, 120),
       startDate,

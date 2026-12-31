@@ -15,6 +15,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+import type { FareReason, FareScope } from "./fares";
 import type { HotelOption, PlanBrief, PlanIdea, SavedRoute } from "./planning";
 import type { ProgramId } from "./points";
 import type { DealReason, PriceQuery } from "./prices";
@@ -59,6 +60,30 @@ export const tripsTravelers = pgTable("trips_travelers", {
   crossContactStrict: boolean("cross_contact_strict").notNull().default(true),
   otherAllergens: jsonb("other_allergens").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
   dietNotes: text("diet_notes"),
+  /** What this person enjoys and would rather skip on a trip, in their words. */
+  likes: text("likes"),
+  dislikes: text("dislikes"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** What the family enjoys together. One row. */
+export const tripsFamilyTastes = pgTable("trips_family_tastes", {
+  id: integer("id").primaryKey().default(1),
+  likes: text("likes"),
+  dislikes: text("dislikes"),
+});
+
+/** Trips already taken, so new ones can build on what worked. */
+export const tripsPastTrips = pgTable("trips_past_trips", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  place: text("place").notNull(),
+  /** As loosely as they remember it: "spring 2025". */
+  whenText: text("when_text"),
+  travelerIds: jsonb("traveler_ids").$type<string[]>().notNull().default(sql`'[]'::jsonb`),
+  liked: text("liked"),
+  disliked: text("disliked"),
+  /** The trip in this app it is about, if it was planned here. */
+  tripId: uuid("trip_id").unique().references((): AnyPgColumn => tripsTrips.id, { onDelete: "set null" }),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
@@ -74,7 +99,17 @@ export type Split = (typeof SPLITS)[number];
 /** Who is going, without names: "adult" or "child, age 7". Safe to send to the AI provider. */
 export type PartyProfile = { travelers: string[]; glutenFree: boolean };
 
-export type TripPlanning = { pace: Pace; split: Split; mustDos: string | null; avoid: string | null; party: PartyProfile };
+export type TripPlanning = {
+  pace: Pace;
+  split: Split;
+  mustDos: string | null;
+  avoid: string | null;
+  party: PartyProfile;
+  /** Whose tastes count. Missing on trips planned before tastes existed. */
+  travelerIds?: string[];
+  /** The round trip to watch until it is booked. */
+  fly?: { from: string[]; to: string; nonstop: boolean; maxFare: number | null } | null;
+};
 
 export const tripsTrips = pgTable(
   "trips_trips",
@@ -100,6 +135,8 @@ export const tripsTrips = pgTable(
     shareBookingCodes: boolean("share_booking_codes").notNull().default(false),
     /** What the trip was planned from (pace, splitting up, wishes). Null for trips entered by hand. */
     planning: jsonb("planning").$type<TripPlanning>(),
+    /** Look for deals without being asked: flights, then stays, then cars and trains. */
+    watchDeals: boolean("watch_deals").notNull().default(true),
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("trips_trips_slug_uq").on(t.slug)],
@@ -223,6 +260,58 @@ export const tripsPlanRequests = pgTable("trips_plan_requests", {
   tripId: uuid("trip_id").references(() => tripsTrips.id, { onDelete: "set null" }),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
+
+/** Watching fares for a request until a trip is made of it. */
+export const tripsFareSearches = pgTable("trips_fare_searches", {
+  requestId: uuid("request_id")
+    .primaryKey()
+    .references(() => tripsPlanRequests.id, { onDelete: "cascade" }),
+  on: boolean("on").notNull().default(true),
+  /** Where the wish points, and the wish it was read from. */
+  scope: jsonb("scope").$type<FareScope>().notNull().default(sql`'{"targets":[],"countries":[],"note":""}'::jsonb`),
+  scopeOf: text("scope_of"),
+  /** Counts looks, so many airports take turns. */
+  round: integer("round").notNull().default(0),
+  lastTriedOn: date("last_tried_on"),
+  lastError: text("last_error"),
+  /** The confirmed fare of each look, oldest first. `about` says for which airports. */
+  history: jsonb("history").$type<{ on: string; price: number; about: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  /** The last fare worth telling about. */
+  dealPrice: integer("deal_price"),
+  dealOn: date("deal_on"),
+  dealReason: text("deal_reason").$type<FareReason>(),
+  dealLabel: text("deal_label"),
+});
+
+export const tripsFareFinds = pgTable(
+  "trips_fare_finds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => tripsPlanRequests.id, { onDelete: "cascade" }),
+    place: text("place").notNull(),
+    country: text("country").notNull().default(""),
+    from: text("from_airport").notNull(),
+    to: text("to_airport").notNull(),
+    leave: date("leave").notNull(),
+    back: date("back").notNull(),
+    price: integer("price").notNull(),
+    usual: integer("usual"),
+    stops: integer("stops"),
+    minutes: integer("minutes"),
+    airline: text("airline").notNull().default(""),
+    url: text("url").notNull(),
+    seenOn: date("seen_on").notNull(),
+    /** A second search on these exact dates agreed, and the price is for everyone. */
+    confirmed: boolean("confirmed").notNull().default(false),
+    /** How well the place suits them, judged by AI. It never touches a price. */
+    fit: text("fit", { enum: ["good", "ok", "poor"] }),
+    why: text("why").notNull().default(""),
+    hidden: boolean("hidden").notNull().default(false),
+  },
+  (t) => [uniqueIndex("trips_fare_finds_uq").on(t.requestId, t.from, t.to, t.leave, t.back)],
+);
 
 /** The chat beside a request. Both members and Claude write in it. */
 export const tripsPlanMessages = pgTable(
@@ -352,6 +441,11 @@ export const tripsPriceWatches = pgTable(
       .notNull()
       .references(() => tripsTrips.id, { onDelete: "cascade" }),
     query: jsonb("query").$type<PriceQuery>().notNull(),
+    /** Added by the app for a step that isn't booked yet. */
+    auto: boolean("auto").notNull().default(false),
+    /** Done: its step is booked, moved or not up yet. Stopped: someone said no. */
+    status: text("status", { enum: ["on", "done", "stopped"] }).notNull().default("on"),
+    itemId: uuid("item_id").references(() => tripsItineraryItems.id, { onDelete: "set null" }),
     /** Departure or check-in, copied from the query. Checks stop after it. */
     startsOn: date("starts_on").notNull(),
     /** Tell us at or below this, whole USD. Null: decide from the usual range. */

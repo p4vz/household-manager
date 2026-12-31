@@ -68,6 +68,12 @@ export { PROGRAMS, PROGRAM_IDS, TRANSFER_NOTES, defaultBookBy, isOldBalance, sou
 export * from "./points-store";
 export { DEAL_TEXT, FlightQuerySchema, HotelQuerySchema } from "./prices";
 export * from "./prices-store";
+export { FARE_TEXT, nightsAway, saving } from "./fares";
+export * from "./fares-store";
+export * from "./tastes-store";
+export * from "./deals-run";
+export { DEAL_STAGES, type DealStage } from "./auto";
+export { draftForAi, readDraft, type Feedback, type FeedbackAbout } from "./ai-plan";
 export { bookingLinks } from "./booking";
 export * from "./booking-store";
 

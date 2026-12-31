@@ -121,6 +121,32 @@ These are enforced by `tests/boundaries.test.ts`, which runs in CI.
 Background work runs in `after()`. An attempt that a restart cut off is
 treated as stale after 16 minutes and can be retried.
 
+### Tastes
+
+`tastes.ts` and `tastes-store.ts`. Each traveller has likes and dislikes, the
+family has its own (`trips_family_tastes`), and earlier trips are kept with
+what worked (`trips_past_trips`). `tasteNotes()` picks what counts for the
+people going and is part of every planning request. `readDraft()` gives
+feedback on a form before it is sent and can offer to fill in fields.
+
+### Deals the app finds itself
+
+`deals-run.ts` runs hourly with the notifications job, in this order:
+
+1. Fares for plans that aren't trips yet (`fares.ts`, `fares-store.ts`). The
+   wish is read once into airports or countries; options they kept narrow it.
+   A named place uses the fare calendar, a broad wish one search over every
+   deal from the home airports. AI judges only whether a place suits them.
+   The best fare is confirmed with a second search for all travellers, and
+   only confirmed fares are announced.
+2. What a trip still has to book (`auto.ts`): its flights, then stays once
+   the flights are booked, then the rental car, trains and ferries
+   (`ground.ts`). These are ordinary price watches with `auto` set.
+
+Everything shares the free 250 searches: the more there is to watch, the more
+days between looks. Small, frequent AI jobs pass `prefer: "gemini"`, which
+uses Gemini when its key is saved and the main provider otherwise.
+
 ### Points
 
 `modules/trips/points.ts` (rules) and `points-store.ts` (database). Balances
@@ -134,8 +160,8 @@ it and never transfers or redeems points.
 ### Prices
 
 `modules/trips/prices.ts` (rules), `prices-store.ts` (database) and
-`core/net/serpapi.ts` (network). A watch is one Google Flights or Google
-Hotels search with fixed dates. The hourly notifications job looks watches
+`core/net/serpapi.ts` (network). A watch is one flight, hotel,
+place to stay, rental car or train search with fixed dates. The hourly notifications job looks watches
 up through SerpApi, spread out by `checkEvery()` so they fit the free 250
 searches a month, and stops when 10 are left. `dealReason()` decides what is
 worth a phone notification; `isNewDeal()` keeps the same price from being

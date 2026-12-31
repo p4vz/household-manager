@@ -22,6 +22,7 @@ export function dialValues(b: PlanBrief): DialValues {
     bases: t(b.bases),
     nonstop: b.nonstop ? "only" : "prefer",
     budget: t(b.budget),
+    maxFare: t(b.maxFare ?? null),
     pace: b.pace,
     split: b.split,
     maxTravelHours: t(b.maxTravelHours),
@@ -30,6 +31,30 @@ export function dialValues(b: PlanBrief): DialValues {
     avoid: t(b.avoid),
   };
 }
+
+/** What each dial is called, for feedback that offers to fill one in. */
+export const DIAL_NAMES: Record<string, string> = {
+  idea: "Where or what kind",
+  months: "Months",
+  around: "Leave around",
+  plusMinus: "Give or take, leaving",
+  days: "Days away",
+  daysPlusMinus: "Give or take, length",
+  whenNote: "About timing",
+  budget: "Budget",
+  maxFare: "Most for flights",
+  priority: "What matters most",
+  tripType: "Kind of trip",
+  distance: "How far",
+  nonstop: "Layovers",
+  maxTravelHours: "Longest travel day",
+  bases: "Places to sleep",
+  pace: "Pace",
+  split: "Splitting up",
+  stays: "Where you like to stay",
+  mustDos: "Must do",
+  avoid: "Avoid",
+};
 
 /** Every dial of a trip request. All optional: anything left alone stays open. */
 export function PlanDials({ start, today, open = false }: { start: DialValues; today: string; open?: boolean }) {
@@ -69,10 +94,17 @@ export function PlanDials({ start, today, open = false }: { start: DialValues; t
           <Field label="give or take (days)"><input name="daysPlusMinus" type="number" min="0" max="14" defaultValue={was("daysPlusMinus") ?? 2} className={`${inputCls} w-20`} /></Field>
         </div>
       </fieldset>
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium">What can it cost?</legend>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Everything, up to ($)"><input name="budget" type="number" min="0" step="1" defaultValue={was("budget")} className={`${inputCls} w-32`} /></Field>
+          <Field label="All the flights, up to ($)"><input name="maxFare" type="number" min="1" step="1" defaultValue={was("maxFare")} placeholder="Any good deal" className={`${inputCls} w-36`} /></Field>
+        </div>
+        <p className="text-xs text-muted-foreground">The app looks for flights by itself and tells you when they get this cheap.</p>
+      </fieldset>
       <details open={open} className="space-y-4">
         <summary className="cursor-pointer text-sm font-medium">More dials</summary>
         <div className="mt-4 flex flex-wrap items-end gap-3">
-          <Field label="Budget for everything, up to ($)"><input name="budget" type="number" min="0" step="1" defaultValue={was("budget")} className={`${inputCls} w-32`} /></Field>
           {pick("priority", "What matters most", labelled(PRIORITIES, PRIORITY_LABELS), "balance")}
           {pick("tripType", "Kind of trip", [["either", "Either"], ["explore", "Explore several places"], ["resort", "One resort"]], "either")}
           {pick("distance", "How far", labelled(DISTANCES, DISTANCE_LABELS), "any")}

@@ -5,8 +5,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { aiConfigured, listTravelers } from "@/modules/trips/api";
 import { ErrorBanner, Field, inputCls } from "@/modules/trips/ui/form";
-import { PlanDials } from "@/modules/trips/ui/plan-dials";
-import { startPlanAction } from "../actions";
+import { FormFeedback } from "@/modules/trips/ui/feedback";
+import { DIAL_NAMES, PlanDials } from "@/modules/trips/ui/plan-dials";
+import { feedbackAction, startPlanAction } from "../actions";
 
 export default async function PlanTripPage({ searchParams }: PageProps<"/trips/plan">) {
   const { error, ...typed } = await searchParams;
@@ -17,7 +18,7 @@ export default async function PlanTripPage({ searchParams }: PageProps<"/trips/p
     <section className="max-w-3xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Plan a new trip</h1>
-        <p className="text-sm text-muted-foreground">Everything is optional. You get about six ideas first, then narrow them down together.</p>
+        <p className="text-sm text-muted-foreground">Everything is optional. You get about six ideas first, then narrow them down together, while the app looks for cheap flights. It starts from your <Link className="underline" href="/trips/tastes">tastes and earlier trips</Link>.</p>
       </div>
       <ErrorBanner error={error} />
       {!ai ? (
@@ -50,8 +51,9 @@ export default async function PlanTripPage({ searchParams }: PageProps<"/trips/p
                 </p>
               </fieldset>
             )}
+            {ai ? <FormFeedback ask={feedbackAction} about="trip" label="Get feedback first" names={DIAL_NAMES} /> : null}
             <SubmitButton pending="Starting…" className={buttonVariants()}>Find ideas</SubmitButton>
-            <p className="text-xs text-muted-foreground">Claude gets your wishes, dates, airports, the travellers&apos; ages, and the names of the points programs and lounges your cards reach. Names, card numbers, documents and balances are not sent.</p>
+            <p className="text-xs text-muted-foreground">Claude and Gemini get your wishes, tastes, earlier trips, dates, airports, the travellers&apos; ages, and the names of the points programs and lounges your cards reach. Names, card numbers, documents and balances are not sent.</p>
           </form>
         </CardContent>
       </Card>
