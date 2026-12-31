@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 import { ChoreBoard, type BoardKidView } from "./chore-board";
 import type { KidProgressView } from "./goal-strip";
 import { field, tap } from "./kit";
@@ -47,6 +47,9 @@ export type PhoneCalendarView = {
 
 const KID_COLOR_LIST = ["#2563eb", "#db2777", "#16a34a", "#ea580c", "#7c3aed", "#0891b2"] as const;
 
+const TAB_KEYS = ["calendar", "shopping", "chores", "returns", "upkeep", "setup"] as const;
+type TabKey = (typeof TAB_KEYS)[number];
+
 /** Phone companion (390–430 px): the same lists as the kiosk, plus setup. */
 export function FamilyPhone({
   kids,
@@ -79,7 +82,22 @@ export function FamilyPhone({
   icons: readonly string[];
   actions: FamilyPhoneActions;
 }) {
-  const [tab, setTab] = useState<"calendar" | "shopping" | "chores" | "returns" | "upkeep" | "setup">("calendar");
+  const [tab, setTabState] = useState<TabKey>("calendar");
+  // The open tab is kept in the address (/family#chores), so Back, a reload
+  // or a link opens the tab that was open, not always the calendar.
+  useEffect(() => {
+    const sync = () => {
+      const h = window.location.hash.slice(1);
+      setTabState((TAB_KEYS as readonly string[]).includes(h) ? (h as TabKey) : "calendar");
+    };
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  const setTab = (key: TabKey) => {
+    history.replaceState(null, "", `${window.location.pathname}${window.location.search}#${key}`);
+    setTabState(key);
+  };
   const tabs = [
     ["calendar", "📅", "Calendar"],
     ["shopping", "🛒", "Shop"],
@@ -143,8 +161,8 @@ export function FamilyPhone({
           />
         ) : tab === "upkeep" ? (
           <div className="flex h-full flex-col gap-2">
-            <UpkeepPanel tasks={upkeep} complete={actions.completeUpkeep} />
             <a href="/maintenance" className="text-center text-sm underline">Add or edit upkeep tasks</a>
+            <UpkeepPanel tasks={upkeep} complete={actions.completeUpkeep} />
           </div>
         ) : (
           <Setup kids={kids} icons={icons} actions={actions} />

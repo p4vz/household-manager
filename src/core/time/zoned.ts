@@ -6,18 +6,32 @@ export type ZonedParts = { date: string; hour: number; minute: number; weekday: 
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+/**
+ * Making an Intl.DateTimeFormat costs far more than using one, and calendar
+ * pages format thousands of times, so formatters are kept per zone.
+ */
+const partsFormats = new Map<string, Intl.DateTimeFormat>();
+function partsFormat(tz: string): Intl.DateTimeFormat {
+  let f = partsFormats.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      weekday: "short",
+    });
+    partsFormats.set(tz, f);
+  }
+  return f;
+}
+
 /** Wall-clock date (YYYY-MM-DD), hour, minute and weekday (0 = Sunday) in `tz`. */
 export function zonedParts(at: Date, tz: string): ZonedParts {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    weekday: "short",
-  }).formatToParts(at);
+  const parts = partsFormat(tz).formatToParts(at);
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return {
     date: `${get("year")}-${get("month")}-${get("day")}`,

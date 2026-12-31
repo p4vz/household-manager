@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildAgenda, dayHeading, timeRangeLabel } from "@/modules/calendar/agenda";
 import { KIOSK_DAYS_AHEAD, mirrorWindow, monthGridStart, parseCalendarSources, toStoredEvent } from "@/modules/calendar/google-config";
 import { containsCardNumber } from "@/modules/family/guard";
@@ -174,6 +174,22 @@ describe("Google calendars", () => {
     expect(days[1].items.map((i) => i.title)).toEqual(["Day off"]);
     expect(days[2].items.map((i) => i.title)).toEqual(["Day off"]);
     expect(days[3].items.map((i) => i.title)).toEqual(["Trip: Lisbon"]);
+  });
+
+  it("works out edit values only for events shown, reusing formatters", () => {
+    // Making a formatter per event per day once took the calendar page seconds.
+    const google = Array.from({ length: 200 }, (_, i) => ({
+      id: `e${i}`, calendarKey: "family", title: `E${i}`, location: null, allDay: false,
+      startsAt: new Date(Date.UTC(2026, 10, 1 + (i % 60), 15)), endsAt: new Date(Date.UTC(2026, 10, 1 + (i % 60), 16)), startDate: null, endDate: null,
+    }));
+    const made = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      const days = buildAgenda({ today: "2026-11-23", days: 30, tz: NY, sources: [{ key: "family", label: "F", color: "#000", writable: true }], google, household: [] });
+      expect(days[0].items[0].edit).toMatchObject({ startDate: "2026-11-23", startTime: "10:00", endTime: "11:00" });
+      expect(made.mock.calls.length).toBeLessThan(200);
+    } finally {
+      made.mockRestore();
+    }
   });
 
   it("day headers are always two lines: day, then month and date", () => {
