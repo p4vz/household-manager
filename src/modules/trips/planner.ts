@@ -18,6 +18,7 @@ import {
   type PartyProfile,
   type TripPlanning,
 } from "./schema";
+import { withoutBackups } from "./card-plan";
 
 /**
  * Planning a trip: a request becomes up to three routes, the chosen route
@@ -352,12 +353,15 @@ export async function tripPlan(slug: string, today: string) {
   const trip = await getTrip(slug);
   if (!trip) return null;
   const [steps, slots, travelers] = await Promise.all([listItinerary(trip.id), openTime(trip.id), listTravelers()]);
+  // Backups are not part of the plan until they replace what they stand in for.
+  const main = withoutBackups(steps);
   return {
     trip,
-    steps: steps.filter((s) => s.bookingStatus !== "cancelled" && s.kind !== "note"),
+    steps: main.filter((s) => s.bookingStatus !== "cancelled" && s.kind !== "note"),
+    backups: steps.filter((s) => s.bookingStatus !== "cancelled" && !main.includes(s)),
     slots,
     travelers,
-    issues: planIssues({ startDate: trip.startDate, endDate: trip.endDate, pace: trip.planning?.pace ?? null, steps, places: trip.destinations, slots, travelers }),
+    issues: planIssues({ startDate: trip.startDate, endDate: trip.endDate, pace: trip.planning?.pace ?? null, steps: main, places: trip.destinations, slots, travelers }),
     order: bookingOrder(steps, today),
   };
 }

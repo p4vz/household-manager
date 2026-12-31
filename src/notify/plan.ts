@@ -51,6 +51,7 @@ const TITLES: Record<NotificationType, string> = {
   registrations: "Registration or inspection",
   returns: "Return deadline",
   deals: "Trip price drop",
+  trips: "Trip booking",
   suggestions: "New to review",
 };
 

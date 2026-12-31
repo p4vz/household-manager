@@ -77,7 +77,13 @@ export function toPlannedPurchases(items: PlannableItem[], today: string): Plann
   });
 }
 
-/** Planned trip total: the budget if set, else the sum of non-cancelled step costs. */
+/** A backup only counts as one while the step it stands behind is still on. */
+export function withoutBackups<T extends { id: string; bookingStatus: BookingStatus; backupForId: string | null }>(items: T[]): T[] {
+  const on = new Set(items.filter((i) => i.bookingStatus !== "cancelled").map((i) => i.id));
+  return items.filter((i) => !i.backupForId || !on.has(i.backupForId));
+}
+
+/** Planned trip total: the budget if set, else the sum of step costs, without cancelled steps. */
 export function tripTotal(budget: number | null, items: { cost: number | null; bookingStatus: BookingStatus }[]): number | null {
   if (budget != null) return budget;
   const costs = items.filter((i) => i.bookingStatus !== "cancelled" && i.cost != null).map((i) => i.cost!);
