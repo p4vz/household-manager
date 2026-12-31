@@ -134,6 +134,13 @@ export function bookingVariant(s: keyof typeof BOOKING_LABELS): "default" | "sec
   return s === "confirmed" ? "default" : s === "booked" ? "secondary" : s === "needs_booking" ? "warning" : s === "cancelled" ? "destructive" : "outline";
 }
 
+export const FIRMNESS_LABELS = { fixed: "Fixed", flexible: "Flexible", optional: "Optional" } as const;
+export const PART_LABELS = { morning: "Morning", afternoon: "Afternoon", day: "All day", evening: "Evening" } as const;
+export const MOOD_LABELS = { easy: "Easy", adventure: "Bigger adventure", rainy_day: "Rainy day", classic: "Classic" } as const;
+export const SUITS_LABELS = { everyone: "Everyone", older_child: "Older child", younger_child: "Younger child", adults: "Adults" } as const;
+export const PACE_LABELS = { relaxed: "Relaxed", balanced: "Balanced", full: "Full" } as const;
+export const SPLIT_LABELS = { together: "Stay together", sometimes: "Split up sometimes", often: "Split up often" } as const;
+
 export const GF_LABELS = {
   unknown: "Not rated",
   dedicated_gf: "Dedicated gluten-free",

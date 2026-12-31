@@ -2,24 +2,34 @@
 
 import { revalidatePath } from "@/core/kiosk/pulse";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { authedAction } from "@/core/actions/authed-action";
 import {
   BOOKING_STATUSES,
+  DAY_PARTS,
   DOCUMENT_KINDS,
+  FIRMNESS,
   GF_STATUSES,
   ITINERARY_KINDS,
   MAX_DOCUMENT_BYTES,
+  PACES,
   PACKING_CATEGORIES,
+  SPLITS,
+  TRIP_TYPES,
   addDestination,
   addDiningPlace,
   addDocument,
   addItineraryItem,
+  addOpenTime,
+  addOption,
   addPackingItem,
   addTemplateItem,
   addTraveler,
   archiveTrip,
   cancelTrip,
+  chooseRoute,
+  claimIdeas,
   setBookingCodeSharing,
   createEmptyList,
   createTemplate,
@@ -28,22 +38,31 @@ import {
   deleteDiningPlace,
   deleteDocument,
   deleteItineraryItem,
+  deleteOpenTime,
+  deleteOption,
   deletePackingItem,
+  deletePlan,
   deleteTemplate,
   deleteTemplateItem,
   deleteTraveler,
   deleteTriviaFact,
   discoverNearby,
+  fillIdeas,
   generateCardsForDestination,
   generateHuntFor,
   generateQuizFor,
   generateTriviaFor,
   importPastedPlaces,
   openDocument,
+  pickOption,
   recordQuizAttempt,
+  retryPlan,
+  runPlan,
   saveDietProfile,
   saveEmergencyInfo,
   saveListAsTemplate,
+  setGroups,
+  startPlan,
   suggestForList,
   toggleCardVerified,
   toggleHuntTask,
@@ -51,6 +70,7 @@ import {
   updateBooking,
   updateDestination,
   updateDiningPlace,
+  updateKeyPoint,
   updateTrip,
   applyTemplateToTrip,
   dismissTripCharges,
@@ -147,6 +167,135 @@ export async function archiveTripAction(f: FormData) {
 const codeSharing = authedAction(z.object({ tripId: id, on: z.boolean() }), ({ tripId, on }) => setBookingCodeSharing(tripId, on));
 export async function setBookingCodeSharingAction(f: FormData) {
   await guarded(backTo(f), () => codeSharing({ tripId: str(f, "tripId"), on: str(f, "on") === "true" }));
+}
+
+// ---------- planning ----------
+
+const wish = z.string().max(1000).nullable();
+const PlanForm = z.object({
+  idea: z.string({ error: "Say where, or what kind of trip" }).min(3, "Say where, or what kind of trip").max(1500),
+  tripType: z.enum(TRIP_TYPES),
+  earliest: isoDate,
+  latest: isoDate,
+  nights: z.coerce.number().int().min(1).max(30),
+  flyFrom: z.string().max(80),
+  budget: money,
+  pace: z.enum(PACES),
+  split: z.enum(SPLITS),
+  maxTravelHours: z.coerce.number().min(1).max(30).nullable(),
+  stays: wish,
+  mustDos: wish,
+  avoid: wish,
+  travelerIds: z.array(id).max(12),
+  adults: z.coerce.number().int().min(0).max(8),
+  childAges: z.array(z.coerce.number().int().min(0).max(17)).max(8),
+});
+const plan = authedAction(PlanForm, async (input) => {
+  const requestId = await startPlan(input);
+  after(() => runPlan(requestId));
+  return requestId;
+});
+
+export async function startPlanAction(f: FormData) {
+  let requestId = "";
+  // On an error, hand back what was typed so it isn't lost.
+  const typed = new URLSearchParams(["idea", "earliest", "latest", "nights"].flatMap((k) => (str(f, k) ? [[k, str(f, k)!]] : [])));
+  await guarded(`/trips/plan?${typed}`, async () => {
+    requestId = await plan({
+      idea: str(f, "idea"),
+      tripType: str(f, "tripType") ?? "either",
+      earliest: str(f, "earliest"),
+      latest: str(f, "latest"),
+      nights: str(f, "nights"),
+      flyFrom: str(f, "flyFrom") ?? "PHL",
+      budget: str(f, "budget"),
+      pace: str(f, "pace") ?? "balanced",
+      split: str(f, "split") ?? "sometimes",
+      maxTravelHours: str(f, "maxTravelHours"),
+      stays: str(f, "stays"),
+      mustDos: str(f, "mustDos"),
+      avoid: str(f, "avoid"),
+      travelerIds: f.getAll("travelerIds"),
+      adults: str(f, "adults") ?? 0,
+      childAges: lines(str(f, "childAges")),
+    });
+  });
+  redirect(`/trips/plan/${requestId}`);
+}
+
+const retry = authedAction(z.object({ id }), async ({ id }) => {
+  if (await retryPlan(id)) after(() => runPlan(id));
+});
+export async function retryPlanAction(f: FormData) {
+  await guarded(backTo(f), () => retry({ id: str(f, "id") }));
+}
+
+const dropPlan = authedAction(z.object({ id }), ({ id }) => deletePlan(id));
+export async function deletePlanAction(f: FormData) {
+  await guarded("/trips/plan", () => dropPlan({ id: str(f, "id") }));
+  redirect("/trips/plan");
+}
+
+const choose = authedAction(z.object({ id, route: z.coerce.number().int().min(0).max(5), startDate: isoDate }), async ({ id, route, startDate }) => {
+  const trip = await chooseRoute(id, route, startDate);
+  const slots = await claimIdeas(trip.id);
+  after(() => fillIdeas(trip.id, slots));
+  return trip.slug;
+});
+export async function chooseRouteAction(f: FormData) {
+  let slug = "";
+  await guarded(backTo(f), async () => {
+    slug = await choose({ id: str(f, "id"), route: str(f, "route"), startDate: str(f, "startDate") });
+  });
+  redirect(`/trips/${slug}/plan`);
+}
+
+const ideas = authedAction(z.object({ tripId: id, slotId: optId }), async ({ tripId, slotId }) => {
+  const slots = await claimIdeas(tripId, slotId);
+  after(() => fillIdeas(tripId, slots));
+});
+export async function suggestIdeasAction(f: FormData) {
+  await guarded(backTo(f), () => ideas({ tripId: str(f, "tripId"), slotId: str(f, "slotId") }));
+}
+
+const newOpenTime = authedAction(z.object({ tripId: id, onDate: isoDate, part: z.enum(DAY_PARTS) }), ({ tripId, ...p }) => addOpenTime(tripId, p));
+export async function addOpenTimeAction(f: FormData) {
+  await guarded(backTo(f), () => newOpenTime({ tripId: str(f, "tripId"), onDate: str(f, "onDate"), part: str(f, "part") }));
+}
+
+const delOpenTime = authedAction(z.object({ id }), ({ id }) => deleteOpenTime(id));
+export async function deleteOpenTimeAction(f: FormData) {
+  await guarded(backTo(f), () => delOpenTime({ id: str(f, "id") }));
+}
+
+const newOption = authedAction(z.object({ slotId: id, title: z.string().min(1).max(200), description: text(1000), cost: money }), ({ slotId, ...p }) => addOption(slotId, p));
+export async function addOptionAction(f: FormData) {
+  await guarded(backTo(f), () => newOption({ slotId: str(f, "slotId"), title: str(f, "title"), description: str(f, "description"), cost: str(f, "cost") }));
+}
+
+const delOption = authedAction(z.object({ id }), ({ id }) => deleteOption(id));
+export async function deleteOptionAction(f: FormData) {
+  await guarded(backTo(f), () => delOption({ id: str(f, "id") }));
+}
+
+const pick = authedAction(z.object({ id, pickedFor: z.enum(["all", "one", "two"]).nullable() }), (p) => pickOption(p.id, p.pickedFor));
+export async function pickOptionAction(f: FormData) {
+  await guarded(backTo(f), () => pick({ id: str(f, "id"), pickedFor: str(f, "pickedFor") }));
+}
+
+const groups = authedAction(z.object({ slotId: id, groupOne: z.array(id).max(12), meetUp: text(200) }), ({ slotId, ...p }) => setGroups(slotId, p));
+export async function setGroupsAction(f: FormData) {
+  await guarded(backTo(f), () => groups({ slotId: str(f, "slotId"), groupOne: f.getAll("groupOne"), meetUp: str(f, "meetUp") }));
+}
+
+const keyPoint = authedAction(
+  z.object({ id, firmness: z.enum(FIRMNESS), freeCancelUntil: optDate, moveDays: z.coerce.number().int().min(-60).max(60) }),
+  ({ id, ...p }) => updateKeyPoint(id, p),
+);
+export async function updateKeyPointAction(f: FormData) {
+  await guarded(backTo(f), () =>
+    keyPoint({ id: str(f, "id"), firmness: str(f, "firmness"), freeCancelUntil: str(f, "freeCancelUntil"), moveDays: str(f, "moveDays") ?? 0 }),
+  );
 }
 
 // ---------- destinations ----------

@@ -42,6 +42,7 @@ import {
   type GfStatus,
   type ItineraryKind,
   type PackingCategory,
+  type TripPlanning,
   DOCUMENT_KINDS,
 } from "./schema";
 import { languageName, nightsBetween, slugify } from "./ui/format";
@@ -55,8 +56,10 @@ import { openBytes, sealBytes, vaultConfigured } from "./vault";
 
 export { tripChangesSince } from "./activity";
 export { aiConfigured, vaultConfigured };
-export { ITINERARY_KINDS, BOOKING_STATUSES, PACKING_CATEGORIES, GF_STATUSES, DOCUMENT_KINDS, TRAVELER_KINDS } from "./schema";
+export { ITINERARY_KINDS, BOOKING_STATUSES, PACKING_CATEGORIES, GF_STATUSES, DOCUMENT_KINDS, TRAVELER_KINDS, PACES, SPLITS, FIRMNESS, DAY_PARTS } from "./schema";
 export type { ItineraryKind, BookingStatus, PackingCategory, GfStatus } from "./schema";
+export { TRIP_TYPES, latestStart, routeStops, routeTravelHours } from "./planning";
+export * from "./planner";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -81,6 +84,8 @@ async function uniqueSlug(name: string): Promise<string> {
   const taken = new Set(
     (await db().select({ slug: tripsTrips.slug }).from(tripsTrips).where(sql`${tripsTrips.slug} like ${`${base}%`}`)).map((r) => r.slug),
   );
+  // Names of pages under /trips; a trip called "Plan" must not hide behind one.
+  for (const page of ["plan", "packing", "travelers", "documents"]) taken.add(page);
   let candidate = base;
   for (let n = 2; taken.has(candidate); n++) candidate = `${base}-${n}`;
   return candidate;
@@ -122,31 +127,61 @@ export async function planTrip(input: {
   return trip.id;
 }
 
+type NewStop = { place: string; country: string | null; arriveOn: string | null; departOn: string | null };
+
 /** New trip from a list of place names, geocoded so weather and dining search work at once. */
 export async function createTrip(input: { name: string; startDate: string; endDate: string; places: string[]; budget: number | null }) {
-  const geos = await Promise.all(input.places.map(async (p) => ({ query: p, geo: await geocodePlace(p) })));
+  const { id, slug } = await createTripWithStops({
+    ...input,
+    notes: null,
+    planning: null,
+    stops: input.places.map((place) => ({ place, country: null, arriveOn: null, departOn: null })),
+  });
+  return { id, slug };
+}
+
+/** As createTrip, with the days in each place. `country` guards against a namesake elsewhere. */
+export async function createTripWithStops(input: {
+  name: string;
+  startDate: string;
+  endDate: string;
+  budget: number | null;
+  notes: string | null;
+  planning: TripPlanning | null;
+  stops: NewStop[];
+}) {
+  const geos = await Promise.all(input.stops.map(async (stop) => ({ stop, geo: await geocodePlace(stop.place, stop.country) })));
   const id = await planTrip({
     name: input.name,
-    destination: geos.map((g) => g.geo?.name ?? g.query).join(", ") || "TBD",
+    destination: geos.map((g) => g.geo?.name ?? g.stop.place).join(", ") || "TBD",
     startDate: input.startDate,
     endDate: input.endDate,
     budget: input.budget,
+    notes: input.notes,
   });
-  for (const [i, g] of geos.entries()) {
-    await db().insert(tripsDestinations).values({
-      tripId: id,
-      name: g.geo?.name ?? g.query,
-      country: g.geo?.country ?? null,
-      countryCode: g.geo?.countryCode ?? null,
-      latitude: g.geo?.latitude ?? null,
-      longitude: g.geo?.longitude ?? null,
-      timezone: g.geo?.timezone ?? null,
-      languages: defaultLanguages(g.geo?.countryCode),
-      sortOrder: i,
-    });
-  }
+  if (input.planning) await db().update(tripsTrips).set({ planning: input.planning }).where(eq(tripsTrips.id, id));
+  const stops = geos.length
+    ? await db()
+        .insert(tripsDestinations)
+        .values(
+          geos.map((g, i) => ({
+            tripId: id,
+            name: g.geo?.name ?? g.stop.place,
+            country: g.geo?.country ?? g.stop.country,
+            countryCode: g.geo?.countryCode ?? null,
+            latitude: g.geo?.latitude ?? null,
+            longitude: g.geo?.longitude ?? null,
+            timezone: g.geo?.timezone ?? null,
+            languages: defaultLanguages(g.geo?.countryCode),
+            arriveOn: g.stop.arriveOn,
+            departOn: g.stop.departOn,
+            sortOrder: i,
+          })),
+        )
+        .returning({ id: tripsDestinations.id, timezone: tripsDestinations.timezone, sortOrder: tripsDestinations.sortOrder })
+    : [];
   const [trip] = await db().select({ slug: tripsTrips.slug }).from(tripsTrips).where(eq(tripsTrips.id, id));
-  return { id, slug: trip.slug };
+  return { id, slug: trip.slug, stops: stops.sort((a, b) => a.sortOrder - b.sortOrder) };
 }
 
 export async function updateTrip(tripId: string, patch: { name: string; startDate: string; endDate: string; budget: number | null; notes: string | null }) {

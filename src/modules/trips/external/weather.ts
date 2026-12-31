@@ -12,11 +12,12 @@ export type GeocodeResult = {
   timezone: string;
 };
 
-export async function geocodePlace(query: string): Promise<GeocodeResult | null> {
+/** With a country, only a match in that country counts, so "Wengen" is not found in Bavaria. */
+export async function geocodePlace(query: string, country: string | null = null): Promise<GeocodeResult | null> {
   try {
     const url = new URL("https://geocoding-api.open-meteo.com/v1/search");
     url.searchParams.set("name", query);
-    url.searchParams.set("count", "1");
+    url.searchParams.set("count", country ? "10" : "1");
     url.searchParams.set("language", "en");
     url.searchParams.set("format", "json");
     const res = await outboundFetch(url, { next: { revalidate: 86400 } });
@@ -24,7 +25,10 @@ export async function geocodePlace(query: string): Promise<GeocodeResult | null>
     const data = (await res.json()) as {
       results?: { name: string; country: string; country_code: string; latitude: number; longitude: number; timezone: string }[];
     };
-    const hit = data.results?.[0];
+    const wanted = country?.trim().toLowerCase();
+    const hit = wanted
+      ? data.results?.find((r) => r.country?.toLowerCase() === wanted || r.country_code?.toLowerCase() === wanted)
+      : data.results?.[0];
     if (!hit) return null;
     return {
       name: hit.name,
