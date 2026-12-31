@@ -49,6 +49,10 @@
   ],
   "shortcuts": [
     {
+      "name": "Shopping",
+      "url": "/shopping"
+    },
+    {
       "name": "Family",
       "url": "/family"
     },

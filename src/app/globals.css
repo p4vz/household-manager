@@ -132,3 +132,10 @@
     width: 54mm;
   }
 }
+
+/* The bar at the top while a tapped menu section opens (src/components/app-nav.tsx). */
+@keyframes hm-nav-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.hm-nav-bar { animation: hm-nav-bar 1.1s ease-in-out infinite; }

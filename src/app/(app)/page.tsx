@@ -14,7 +14,8 @@ import { requireUserOrRedirect } from "@/core/auth/guard";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { recordVisit } from "@/core/visits";
 import { homeWeather } from "@/core/weather/home-weather";
-import { today } from "@/modules/family/api";
+import { shoppingBoard, today } from "@/modules/family/api";
+import { ShoppingCard } from "@/components/home/shopping-card";
 import { viewerFromLabel } from "@/modules/finance/api";
 import { listVehicles } from "@/modules/maintenance/api";
 import { MODULE_DEFINITIONS } from "@/modules/registry";
@@ -56,12 +57,13 @@ export default async function Home() {
   const viewer = viewerFromLabel(user.owner);
   const { since } = await recordVisit(user.owner, now);
   const other = memberDisplayName(user.owner === "User 1" ? "User 2" : "User 1");
-  const [weather, groups, cars, news, setup] = await Promise.all([
+  const [weather, groups, cars, news, setup, shopping] = await Promise.all([
     homeWeather(),
     needsAttention(viewer, day),
     listVehicles().catch(() => []),
     since ? whatsNew(viewer, since, { now, today: day, sinceDay: zonedParts(since, tz).date }) : Promise.resolve([]),
     onboarding(user.owner, now, other),
+    shoppingBoard(now).catch(() => null),
   ]);
   const dateLine = now.toLocaleDateString("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" });
   return (
@@ -72,6 +74,7 @@ export default async function Home() {
         </h1>
         <p className="text-sm text-muted-foreground">{dateLine}</p>
       </div>
+      <ShoppingCard lists={shopping?.lists ?? null} />
       <InstallAppButton className="sm:max-w-sm" />
       <OnboardingCard data={setup} actions={{ tick: tickStepAction, hide: hideOnboardingAction }} />
       <WhatsNew items={news} sinceLabel={since ? sinceWords(since, now, tz) : null} />
