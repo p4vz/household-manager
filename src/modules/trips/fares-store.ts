@@ -5,7 +5,7 @@ import { serpSearch } from "@/core/net/serpapi";
 import { addDays, householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { judgeFares, readWish } from "./ai-plan";
 import { archiveTrip, cancelTrip, createTripWithStops, publishTrip } from "./api";
-import { ANYWHERE, FARE_TEXT, byWorth, dealsParams, fareReason, keptTargets, nightsAway, pairsFor, readDeals, roundCost, wishKey, type Fare, type FareTarget } from "./fares";
+import { ANYWHERE, FARE_TEXT, byWorth, dealsParams, exploreParams, exploresFor, fareReason, flightsPage, keptTargets, nightsAway, pairsFor, readDeals, readExplore, roundCost, wishKey, type Fare, type FareTarget } from "./fares";
 import { getPlanRequest } from "./funnel";
 import { noonOn, type PlanBrief } from "./planning";
 import { isNewDeal } from "./prices";
@@ -58,7 +58,7 @@ export async function watchedPlans(): Promise<{ id: string; lastTriedOn: string 
   for (const { id } of rows) {
     const [s, r] = [await searchFor(id), await getPlanRequest(id)];
     // Driving there needs no fares.
-    if (r && s.on && r.brief.distance !== "drive") all.push({ id, lastTriedOn: s.lastTriedOn, cost: roundCost(planTargets(r, s).length) });
+    if (r && s.on && r.brief.distance !== "drive") all.push({ id, lastTriedOn: s.lastTriedOn, cost: roundCost(planTargets(r, s).length, s.scope.region) });
   }
   return all.sort((a, b) => (a.lastTriedOn ?? "").localeCompare(b.lastTriedOn ?? ""));
 }
@@ -130,11 +130,24 @@ async function look(request: Request, s: Search, today: string): Promise<string 
       }
       return readCalendar(a.body, windows)
         .slice(0, 3)
-        .map((d) => ({ place: to.name, country: "", from, to: to.code, leave: d.leave, back: addDays(d.leave, nights), price: d.price, usual: null, stops: nonstop ? 0 : null, minutes: null, airline: "", url: "https://www.google.com/travel/flights" }));
+        .map((d) => ({ place: to.name, country: "", from, to: to.code, leave: d.leave, back: addDays(d.leave, nights), price: d.price, usual: null, stops: nonstop ? 0 : null, minutes: null, airline: "", url: flightsPage({ from, to: to.code, leave: d.leave, back: addDays(d.leave, nights) }) }));
     };
     const pairs = pairsFor(home, targets, s.round - 1);
     found = (await Promise.all(pairs.map((p) => calendar(p, true)))).flat();
     if (!found.length && !b.nonstop) found = await calendar(pairs[0], false);
+  } else if (scope.region) {
+    const { region } = scope;
+    const answers = await Promise.all(
+      exploresFor(home, windows, nights, s.round - 1).map(async (x): Promise<Fare[]> => {
+        const a = await serpSearch(exploreParams(b, region, x, party));
+        if ("error" in a) {
+          problem = a.error;
+          return [];
+        }
+        return readExplore(a.body, b, scope, x);
+      }),
+    );
+    found = answers.flat();
   } else {
     const a = await serpSearch(dealsParams(b, home, windows, party));
     if ("error" in a) problem = a.error;
@@ -152,13 +165,15 @@ async function look(request: Request, s: Search, today: string): Promise<string 
   if (!targets.length) {
     try {
       const verdicts = await judgeFares(b, await tasteNotes(b.travelerIds ?? null), found);
-      kept = kept.map((f, i) => ({ ...f, ...(verdicts.get(i) ?? {}) }));
+      kept = kept.map((f, i) => ({ ...f, ...(verdicts.get(i) ?? {}) })).filter((f) => f.fit !== "poor");
     } catch (err) {
       console.warn(`[trips] judging fares failed: ${err instanceof Error ? err.message : err}`);
     }
   }
+  // Cheap flights to places that don't suit them only get in the way, and confirming one wastes searches.
+  if (!kept.length) return "Google had cheap flights today, but none to a place that suits this trip.";
   const limit = b.maxFare ?? null;
-  const affordable = limit == null ? [] : kept.filter((f) => f.price <= limit && f.fit !== "poor");
+  const affordable = limit == null ? [] : kept.filter((f) => f.price <= limit);
   const best = [...(affordable.length ? affordable : kept)].sort(byWorth)[0];
   const sure = await fareOn({ kind: "flight", from: [best.from], to: [best.to], depart: best.leave, return: best.back, maxStops: best.stops, ...party });
   let typicalLow: number | null = null;
@@ -181,10 +196,10 @@ async function look(request: Request, s: Search, today: string): Promise<string 
 
   const top = kept.find((f) => f.confirmed);
   const about = targets.length ? targets.map((t) => t.code).sort().join("/") : "anywhere";
-  const history = [...s.history.filter((h) => h.on !== today), ...(top && top.fit !== "poor" ? [{ on: today, price: top.price, about }] : [])].slice(-120);
+  const history = [...s.history.filter((h) => h.on !== today), ...(top ? [{ on: today, price: top.price, about }] : [])].slice(-120);
   // Deals to different places can't be compared day by day, so only a watched place has a "recent fare".
   const earlier = targets.length ? s.history.filter((h) => h.about === about && h.on !== today).map((h) => h.price) : [];
-  const reason = top && top.fit !== "poor" ? fareReason({ ...top, typicalLow }, limit, earlier) : null;
+  const reason = top ? fareReason({ ...top, typicalLow }, limit, earlier) : null;
   const last = s.dealPrice != null && s.dealOn ? { price: s.dealPrice, on: s.dealOn } : null;
   await db()
     .update(searches)
@@ -201,7 +216,7 @@ const short = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("
 /** What a plan's page shows about its fares. */
 export async function planFares(request: Request, today: string) {
   const s = await searchFor(request.id);
-  const rows = await db().select().from(finds).where(and(eq(finds.requestId, request.id), eq(finds.hidden, false), gte(finds.leave, today)));
+  const rows = await db().select().from(finds).where(and(eq(finds.requestId, request.id), eq(finds.hidden, false), or(isNull(finds.fit), ne(finds.fit, "poor")), gte(finds.leave, today)));
   const targets = planTargets(request, s);
   const relevant = targets.length ? rows.filter((f) => targets.some((t) => t.code === f.to)) : rows;
   const list = relevant.sort((a, b) => byWorth(a, b));
@@ -211,7 +226,7 @@ export async function planFares(request: Request, today: string) {
     lastTriedOn: s.lastTriedOn,
     error: s.lastError,
     finds: [...list.filter((f) => f.confirmed), ...list.filter((f) => !f.confirmed)].slice(0, 8),
-    cheapest: list.filter((f) => f.confirmed && f.fit !== "poor").reduce<FareFind | null>((a, f) => (!a || f.price < a.price ? f : a), null),
+    cheapest: list.filter((f) => f.confirmed).reduce<FareFind | null>((a, f) => (!a || f.price < a.price ? f : a), null),
     lowest: s.history.filter((h) => h.about === (targets.length ? targets.map((t) => t.code).sort().join("/") : "anywhere")).reduce<Search["history"][number] | null>((a, h) => (!a || h.price < a.price ? h : a), null),
   };
 }

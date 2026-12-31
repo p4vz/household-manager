@@ -5,12 +5,34 @@ export function setField(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelect
   el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
 }
 
+type AnyField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+const fieldsOf = (form: HTMLFormElement, name: string) => {
+  const all = [...form.querySelectorAll<AnyField>(`[name="${CSS.escape(name)}"]`)];
+  return { all, boxes: all.filter((x): x is HTMLInputElement => x instanceof HTMLInputElement && x.type === "checkbox") };
+};
+const list = (value: string) => value.split(/[\s,]+/).filter(Boolean);
+
+/** Whether a field already says this. */
+export function alreadySays(form: HTMLFormElement, name: string, value: string): boolean {
+  const { all, boxes } = fieldsOf(form, name);
+  if (boxes.length) return [...new Set(list(value))].sort().join() === boxes.filter((b) => b.checked).map((b) => b.value).sort().join();
+  const now = all[0]?.value.trim() ?? "";
+  return now === value.trim() || (now !== "" && Number(now) === Number(value));
+}
+
+/** The value in the words the form uses, such as an option's text. */
+export function inFormWords(form: HTMLFormElement, name: string, value: string): string {
+  const { all, boxes } = fieldsOf(form, name);
+  if (boxes.length) return boxes.filter((b) => list(value).includes(b.value)).map((b) => b.closest("label")?.textContent?.trim() || b.value).join(", ") || value;
+  const el = all[0];
+  return (el instanceof HTMLSelectElement && [...el.options].find((o) => o.value === value)?.text) || value;
+}
+
 /** Fills one form field by name. Several checkboxes under one name take a comma-separated list. */
 export function fillField(form: HTMLFormElement, name: string, value: string): boolean {
-  const all = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(`[name="${CSS.escape(name)}"]`)];
-  const boxes = all.filter((x): x is HTMLInputElement => x instanceof HTMLInputElement && x.type === "checkbox");
+  const { all, boxes } = fieldsOf(form, name);
   if (boxes.length) {
-    const want = value.split(/[\s,]+/);
+    const want = list(value);
     if (!boxes.some((b) => want.includes(b.value))) return false;
     for (const b of boxes) if (b.checked !== want.includes(b.value)) b.click();
     return true;

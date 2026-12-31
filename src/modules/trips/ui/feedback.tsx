@@ -4,7 +4,7 @@ import { useRef, useState, useTransition } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import type { Feedback } from "../ai-plan";
 import { Field, textareaCls } from "./form";
-import { fillField } from "./set-field";
+import { alreadySays, fillField, inFormWords } from "./set-field";
 
 type Said = { from: "family" | "planner"; text: string };
 type Props = {
@@ -21,7 +21,7 @@ const shown = (field: string, value: string) => (["budget", "maxFare"].includes(
 export function FormFeedback({ ask, about, label, names }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState<Said[]>([]);
-  const [last, setLast] = useState<Feedback | null>(null);
+  const [last, setLast] = useState<(Omit<Feedback, "fill"> & { fill: { field: string; value: string; words: string }[] }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [used, setUsed] = useState<string[]>([]);
   const [busy, start] = useTransition();
@@ -41,7 +41,7 @@ export function FormFeedback({ ask, about, label, names }: Props) {
       const r = await ask(data).catch(() => ({ error: "That didn't go through. Try again." }));
       if ("error" in r) return setError(r.error);
       setSaid([...talk, { from: "planner", text: [r.reply, ...r.questions].join("\n") }]);
-      setLast(r);
+      setLast({ ...r, fill: r.fill.filter((f) => !alreadySays(form, f.field, f.value)).map((f) => ({ ...f, words: shown(f.field, inFormWords(form, f.field, f.value)) })) });
       setUsed([]);
       const box = answer();
       if (box) box.value = "";
@@ -64,7 +64,7 @@ export function FormFeedback({ ask, about, label, names }: Props) {
             <ul className="space-y-1">
               {last.fill.map((f) => (
                 <li key={f.field} className="flex flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1"><strong className="font-medium">{names[f.field] ?? f.field}:</strong> {shown(f.field, f.value)}</span>
+                  <span className="min-w-0 flex-1"><strong className="font-medium">{names[f.field] ?? f.field}:</strong> {f.words}</span>
                   {used.includes(f.field) ? <span className="text-muted-foreground">Filled in</span> : <button type="button" className={buttonVariants({ size: "sm", variant: "outline" })} onClick={() => take(f.field, f.value)}>Use this</button>}
                 </li>
               ))}

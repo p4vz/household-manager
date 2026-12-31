@@ -3,7 +3,7 @@ import { freshDb } from "./helpers/db";
 
 type Ask = { task: string; payload: Record<string, unknown> & { fares?: { ref: number; to: string }[] }; prefer?: string };
 const asked: Ask[] = [];
-let scope: { targets: { code: string; name: string }[]; countries: string[]; note: string };
+let scope: { targets: { code: string; name: string }[]; countries: string[]; region: string; note: string };
 vi.mock("@/core/ai/run", () => ({
   runStructured: async (o: Ask) => {
     asked.push(o);
@@ -44,7 +44,7 @@ beforeEach(async () => {
   vi.stubEnv("SERPAPI_KEY", "k".repeat(40));
   asked.length = 0;
   urls.length = 0;
-  scope = { targets: [], countries: ["Portugal"], note: "Warm places in Portugal" };
+  scope = { targets: [], region: "anywhere", countries: ["Portugal"], note: "Warm places in Portugal" };
 });
 afterEach(() => vi.useRealTimers());
 
@@ -79,6 +79,24 @@ describe("finding a fare without being asked", () => {
     expect((await fares()).finds.map((x) => x.place)).not.toContain("Lisbon");
   });
 
+  it("looks in the part of the world they named, and leaves out what doesn't suit", async () => {
+    scope = { targets: [], region: "europe", countries: [], note: "Lakes in Europe" };
+    const spot = (name: string, code: string, flight_price: number) => ({ name, country: "X", flight_price, number_of_stops: 0, destination_airport: { code } });
+    let spots = [spot("Party Town", "IBZ", 1000), spot("Zurich", "ZRH", 2400)];
+    answer = (p) => (p.get("engine") === "google_travel_explore" ? { destinations: spots } : flight(p, 2450));
+    const { id, fares } = await start();
+    await trips.lookForFares(id, day(0));
+    expect(engines().slice(0, 2)).toEqual(["google_travel_explore", "google_travel_explore"]);
+    expect((await fares()).finds.map((f) => f.to)).toEqual(["ZRH", "ZRH"]);
+    expect((await fares()).finds[0]).toMatchObject({ confirmed: true, price: 2450 });
+    spots = spots.slice(0, 1);
+    on(1);
+    urls.length = 0;
+    expect(await trips.lookForFares(id, day(1))).toBe("failed");
+    expect((await fares()).error).toContain("none to a place that suits");
+    expect(engines()).toHaveLength(2);
+  });
+
   it("turns per-person deals into totals and stays quiet over the limit", async () => {
     answer = (p) => (p.get("engine") === "google_flights_deals" ? { deals: [deal("Lisbon", "LIS", 700), deal("Porto", "OPO", 800)] } : flight(p, 2800));
     const { fares, id } = await start();
@@ -97,7 +115,7 @@ describe("finding a fare without being asked", () => {
   });
 
   it("watches a named place day by day, and says why when nothing fits", async () => {
-    scope = { targets: [{ code: "ZRH", name: "Zurich" }], countries: [], note: "" };
+    scope = { targets: [{ code: "ZRH", name: "Zurich" }], region: "europe", countries: [], note: "" };
     answer = (p) => (p.get("engine") === "google_flights_calendar" ? { prices: [{ outbound_date: "2027-06-10", price: 3000 }] } : flight(p, 3000));
     const { id, fares } = await start({ idea: "Zurich" });
     await trips.lookForFares(id, day(0));
