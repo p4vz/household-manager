@@ -34,9 +34,9 @@ async function viaSubscription<T>(
   }
 }
 
-/** Google's Flash models have spells of not answering at all; the small one often still does. */
-const GEMINI_SPARE = "gemini-flash-lite-latest";
-const geminiOrder = (settings: AiSettings, tier: AiTier) => [...new Set([settings.models.gemini[tier], GEMINI_SPARE])];
+/** For small jobs. On 2026-12-31 it answered in under a second while gemini-flash-latest didn't answer at all, so it goes first. */
+const GEMINI_QUICK = "gemini-flash-lite-latest";
+const geminiOrder = (settings: AiSettings, tier: AiTier) => [...new Set([GEMINI_QUICK, settings.models.gemini[tier]])];
 /** Models that just failed, and until when to leave them alone. */
 const resting = new Map<string, number>();
 
