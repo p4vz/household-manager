@@ -48,6 +48,11 @@ describe("shopping helpers", () => {
     expect(b.deferred[0].sections[0].items[0].checked).toBe(false);
   });
 
+  it("starts a Shopping list for the first item when there are none", () => {
+    const b = addItem({ ...board(), lists: [] }, { name: "Milk", store: "Costco" }, "t1");
+    expect(b.lists.map((l) => [l.name, l.sections.map((s) => [s.store, s.items.map((i) => i.name)])])).toEqual([["Shopping", [["Costco", ["Milk"]]]]]);
+  });
+
   it("moves, adds and defers on screen", () => {
     let b = moveItem(board(), "i2", "S2", 0);
     expect(b.lists[0].sections.map((s) => s.items.map((i) => i.id))).toEqual([["i1"], ["i2"]]);
