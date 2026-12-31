@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { authedAction } from "@/core/actions/authed-action";
+import { requireUser } from "@/core/auth/guard";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import {
   BOOKING_STATUSES,
@@ -438,6 +439,8 @@ const tasteDraft = authedAction(z.object({ who: z.union([z.literal("family"), id
 });
 /** Answers instead of redirecting, so nothing typed is lost. Saves nothing. */
 export async function feedbackAction(f: FormData): Promise<Feedback | { error: string }> {
+  // Outside the try, so a stranger gets a refusal and not a polite error.
+  await requireUser();
   try {
     const said: unknown = JSON.parse(str(f, "said") ?? "[]");
     if (str(f, "feedbackAbout") === "tastes") return await tasteDraft({ who: str(f, "who"), likes: str(f, "likes"), dislikes: str(f, "dislikes"), said });
