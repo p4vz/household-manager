@@ -63,7 +63,7 @@ export default async function PlanTab({ params, searchParams }: PageProps<"/trip
         <Card>
           <CardHeader>
             <CardTitle>What to book, in order</CardTitle>
-            <CardDescription>Flights first, because the stays depend on their dates.</CardDescription>
+            <CardDescription>Flights first, because the stays depend on their dates. <Link className="underline" href={`/trips/${slug}/book`}>Start booking</Link></CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
             <OrderList title="Now" steps={order.now} slug={slug} />

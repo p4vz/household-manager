@@ -11,7 +11,7 @@ import {
   generateTrivia,
   suggestPacking,
 } from "./ai";
-import { toPlannedPurchases, tripTotal } from "./card-plan";
+import { toPlannedPurchases, tripTotal, withoutBackups } from "./card-plan";
 import { parsePastedPlaces, type GfCandidate } from "./dining-import";
 import { searchGlutenFreeNearby } from "./external/osm";
 import { fetchForecast, geocodePlace, summariseForecast, describeWeatherCode } from "./external/weather";
@@ -64,6 +64,8 @@ export { PROGRAMS, PROGRAM_IDS, TRANSFER_NOTES, defaultBookBy, isOldBalance, sou
 export * from "./points-store";
 export { DEAL_TEXT, FlightQuerySchema, HotelQuerySchema } from "./prices";
 export * from "./prices-store";
+export { bookingLinks } from "./booking";
+export * from "./booking-store";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -100,7 +102,7 @@ export async function publishTrip(tripId: string) {
   const trip = await one(db().select().from(tripsTrips).where(eq(tripsTrips.id, tripId)), "Trip");
   if (trip.status === "cancelled") return;
   const items = await db()
-    .select({ cost: tripsItineraryItems.cost, bookingStatus: tripsItineraryItems.bookingStatus })
+    .select({ id: tripsItineraryItems.id, cost: tripsItineraryItems.cost, bookingStatus: tripsItineraryItems.bookingStatus, backupForId: tripsItineraryItems.backupForId })
     .from(tripsItineraryItems)
     .where(eq(tripsItineraryItems.tripId, tripId));
   await bus.publish("trips", "trips.tripPlanned", {
@@ -109,7 +111,7 @@ export async function publishTrip(tripId: string) {
     destination: trip.destination,
     startDate: trip.startDate,
     endDate: trip.endDate,
-    budget: tripTotal(trip.budget, items),
+    budget: tripTotal(trip.budget, withoutBackups(items)),
   });
 }
 
@@ -444,7 +446,7 @@ export async function tripCardPlan(viewer: Viewer, tripId: string, now = new Dat
     const c = chargedWith.get(i.id);
     return c && !i.paidWithAccountId ? { ...i, paidWithAccountId: c.accountId, chargedOn: c.account } : { ...i, chargedOn: null as string | null };
   });
-  const purchases = toPlannedPurchases(items, now.toISOString().slice(0, 10));
+  const purchases = toPlannedPurchases(withoutBackups(items), now.toISOString().slice(0, 10));
   const [plan, cards] = await Promise.all([planCardsForPurchases(viewer, purchases, now), listCreditCards()]);
   const byRef = new Map(plan.purchases.map((p) => [p.ref, p]));
   const cardName = new Map(cards.map((c) => [c.accountId, c.name]));

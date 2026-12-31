@@ -13,6 +13,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { PlanBrief, PlanRoute } from "./planning";
 import type { ProgramId } from "./points";
@@ -172,6 +173,8 @@ export const tripsItineraryItems = pgTable(
     firmness: text("firmness", { enum: FIRMNESS }).notNull().default("flexible"),
     /** Last day it can be cancelled for a full refund. */
     freeCancelUntil: date("free_cancel_until"),
+    /** Set on a refundable booking held in case that step falls through. */
+    backupForId: uuid("backup_for_id").references((): AnyPgColumn => tripsItineraryItems.id, { onDelete: "set null" }),
     verifyBy: date("verify_by"),
     verifiedAt: ts("verified_at"),
     verifiedNote: text("verified_note"),

@@ -427,7 +427,9 @@ Trip planning (`modules/trips/ai-plan.ts`) sends the AI provider the wishes
 typed on the form, dates, departure airports, budget, and travellers only as
 "adult" or "child, age 7". Names are scrubbed from typed text. Card, account,
 document and points data are never part of it. The app never pays: the person
-books on the airline's or hotel's own site (Pavel, 2026-12-31).
+books on the airline's or hotel's own site (Pavel, 2026-12-31). A booking
+confirmation pasted on the Book tab is read in the browser: the text is not
+sent to this server or to an AI provider, only the fields that are saved.
 
 The trips hosts receive only a place name or coordinates. No household
 data, names or credentials are sent to them.

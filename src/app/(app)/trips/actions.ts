@@ -21,6 +21,7 @@ import {
   PACKING_CATEGORIES,
   SPLITS,
   TRIP_TYPES,
+  addBackup,
   addDestination,
   addDiningPlace,
   addDocument,
@@ -79,6 +80,7 @@ import {
   toggleHuntTask,
   togglePackingItem,
   updateBooking,
+  useBackup as putBackupInPlace,
   updateDestination,
   updateDiningPlace,
   updateKeyPoint,
@@ -86,6 +88,8 @@ import {
   applyTemplateToTrip,
   dismissTripCharges,
   linkTripCharges,
+  markBooked,
+  markCancelled,
   unlinkTripCharges,
 } from "@/modules/trips/api";
 import { viewerFromLabel } from "@/modules/finance/api";
@@ -330,6 +334,30 @@ export async function addPointsGoalAction(f: FormData) {
 const delGoal = authedAction(z.object({ id }), ({ id }) => deletePointsGoal(id));
 export async function deletePointsGoalAction(f: FormData) {
   await guarded(backTo(f), () => delGoal({ id: str(f, "id") }));
+}
+
+// ---------- booking ----------
+
+const details = { provider: text(120), confirmation: text(100), cost: money };
+const booked = authedAction(z.object({ id, ...details, freeCancelUntil: optDate, paidWithAccountId: optId }), ({ id, ...p }) => markBooked(id, p));
+const readDetails = (f: FormData) => ({ id: str(f, "id"), provider: str(f, "provider"), confirmation: str(f, "confirmation"), cost: wholeDollars(f, "cost"), freeCancelUntil: str(f, "freeCancelUntil") });
+export async function markBookedAction(f: FormData) {
+  await guarded(backTo(f), () => booked({ ...readDetails(f), paidWithAccountId: str(f, "paidWithAccountId") }));
+}
+
+const backup = authedAction(z.object({ id, title: z.string().min(1).max(200), ...details, freeCancelUntil: isoDate }), ({ id, ...p }) => addBackup(id, p));
+export async function addBackupAction(f: FormData) {
+  await guarded(backTo(f), () => backup({ ...readDetails(f), title: str(f, "title") }));
+}
+
+const swapIn = authedAction(z.object({ id }), ({ id }) => putBackupInPlace(id));
+export async function useBackupAction(f: FormData) {
+  await guarded(backTo(f), () => swapIn({ id: str(f, "id") }));
+}
+
+const cancelled = authedAction(z.object({ id }), ({ id }) => markCancelled(id));
+export async function markCancelledAction(f: FormData) {
+  await guarded(backTo(f), () => cancelled({ id: str(f, "id") }));
 }
 
 // ---------- prices ----------

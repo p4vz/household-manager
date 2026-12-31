@@ -58,6 +58,7 @@ export default async function ItineraryPage({ params, searchParams }: PageProps<
                     <Badge variant={bookingVariant(i.bookingStatus)}>{BOOKING_LABELS[i.bookingStatus]}</Badge>
                     {i.cost != null ? <span className="text-sm tabular-nums">{formatMoney(i.cost)}</span> : null}
                     {i.paidWithAccountId ? <span className="text-sm text-muted-foreground">paid with {cardName.get(i.paidWithAccountId) ?? "an inactive card"}</span> : null}
+                    {i.backupForId ? <Badge variant="outline">Backup</Badge> : null}
                     {i.gfVetted ? <Badge variant="secondary">GF vetted</Badge> : null}
                   </div>
                   <div className="text-sm text-muted-foreground">

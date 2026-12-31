@@ -125,6 +125,16 @@ searches a month, and stops when 10 are left. `dealReason()` decides what is
 worth a phone notification; `isNewDeal()` keeps the same price from being
 announced twice in two weeks.
 
+### Booking
+
+`modules/trips/booking.ts` (rules) and `booking-store.ts` (database). The
+Book tab links to suppliers with dates and party filled in; the person books
+and pays there. A pasted confirmation is read by `readConfirmation()` in the
+browser and only the fields on the form are saved. A backup
+(`backup_for_id`) is a refundable booking behind a step: it is left out of
+totals, card advice and plan checks until `useBackup()` puts it in place.
+`bookingReminders()` feeds phone notifications.
+
 ## Finance ingestion
 
 - **SimpleFIN** (`modules/finance/ingest/simplefin.ts`, `sync.ts`). One

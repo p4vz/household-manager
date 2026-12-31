@@ -288,6 +288,13 @@
       "when": 1798687458346,
       "tag": "0040_trip_prices",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1798687830875,
+      "tag": "0041_trip_backups",
+      "breakpoints": true
     }
   ]
 }

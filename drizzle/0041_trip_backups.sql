@@ -1,0 +1,2 @@
+ALTER TABLE "trips_itinerary_items" ADD COLUMN "backup_for_id" uuid;--> statement-breakpoint
+ALTER TABLE "trips_itinerary_items" ADD CONSTRAINT "trips_itinerary_items_backup_for_id_trips_itinerary_items_id_fk" FOREIGN KEY ("backup_for_id") REFERENCES "public"."trips_itinerary_items"("id") ON DELETE set null ON UPDATE no action;
