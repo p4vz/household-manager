@@ -66,8 +66,15 @@ export type SourceStyle = { key: string; label: string; color: string; writable?
 
 export const HOUSEHOLD_STYLE = { label: "Household", color: "#7c3aed" };
 
+/** Kept per zone: making a formatter is slow, and every event needs one. */
+const timeFormats = new Map<string, Intl.DateTimeFormat>();
 function timeFmt(tz: string) {
-  return new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+  let f = timeFormats.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+    timeFormats.set(tz, f);
+  }
+  return f;
 }
 
 /** "9:00 – 10:30 AM", "11:30 AM – 1:00 PM". */
@@ -111,6 +118,13 @@ export function buildAgenda(input: {
   const style = new Map(input.sources.map((s) => [s.key, s]));
   const out: AgendaDay[] = [];
   const f = timeFmt(tz);
+  // The edit form's values, worked out once per event and only for events shown.
+  const edits = new Map<string, EditableEvent>();
+  const editOf = (e: GoogleRow): EditableEvent => {
+    let edit = edits.get(e.id);
+    if (!edit) edits.set(e.id, (edit = { id: e.id, recurring: Boolean(e.recurring), ...toEventInput(e, tz) }));
+    return edit;
+  };
 
   for (let i = 0; i < input.days; i++) {
     const date = addDays(input.start ?? today, i);
@@ -121,10 +135,9 @@ export function buildAgenda(input: {
     for (const e of input.google) {
       const s = style.get(e.calendarKey);
       if (!s) continue;
-      const edit = s.writable ? { id: e.id, recurring: Boolean(e.recurring), ...toEventInput(e, tz) } : undefined;
       if (e.allDay) {
         if (!e.startDate || e.startDate > date || (e.endDate ?? addDays(e.startDate, 1)) <= date) continue;
-        items.push({ key: `g:${e.id}:${date}`, title: e.title, location: e.location, timeLabel: "All day", allDay: true, color: s.color, who: s.label, notes: e.notes ?? null, photos: e.photoCount ?? 0, sortKey: 0, edit });
+        items.push({ key: `g:${e.id}:${date}`, title: e.title, location: e.location, timeLabel: "All day", allDay: true, color: s.color, who: s.label, notes: e.notes ?? null, photos: e.photoCount ?? 0, sortKey: 0, edit: s.writable ? editOf(e) : undefined });
         continue;
       }
       if (!e.startsAt) continue;
@@ -151,7 +164,7 @@ export function buildAgenda(input: {
         notes: e.notes ?? null,
         photos: e.photoCount ?? 0,
         sortKey: startsToday ? e.startsAt.getTime() : 1,
-        edit,
+        edit: s.writable ? editOf(e) : undefined,
       });
     }
 

@@ -288,9 +288,27 @@ function useHiddenCalendars(): [Set<string>, (next: Set<string>) => void] {
 /** "Calendars ▾": the coloured list of calendars, each with a show/hide tick. */
 function CalendarsMenu({ legend, hidden, onChange }: { legend: { label: string; color: string }[]; hidden: Set<string>; onChange: (next: Set<string>) => void }) {
   const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  // A tap outside closes the menu and still does what it was meant to: no
+  // invisible layer sits over the page to swallow it.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   const shown = legend.filter((l) => !hidden.has(l.label));
   return (
-    <div className="relative">
+    <div ref={box} className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className={`${tap} flex items-center gap-1.5 border`}>
         <span className="flex -space-x-1">
           {shown.slice(0, 5).map((l) => (
@@ -300,35 +318,32 @@ function CalendarsMenu({ legend, hidden, onChange }: { legend: { label: string; 
         Calendars{hidden.size ? ` (${shown.length}/${legend.length})` : ""} ▾
       </button>
       {open ? (
-        <>
-          <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <ul className="absolute left-0 top-full z-40 mt-1 min-w-56 space-y-1 rounded-xl border bg-white p-2 shadow-xl dark:bg-slate-900">
-            {legend.map((l) => {
-              const on = !hidden.has(l.label);
-              return (
-                <li key={l.label}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = new Set(hidden);
-                      if (on) next.add(l.label);
-                      else next.delete(l.label);
-                      onChange(next);
-                    }}
-                    aria-pressed={on}
-                    className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm font-semibold active:bg-slate-100"
-                    style={{ color: l.color }}
-                  >
-                    <span className={`flex h-5 w-5 items-center justify-center rounded border-2 text-xs text-white`} style={{ borderColor: l.color, background: on ? l.color : "transparent" }}>
-                      {on ? "✓" : ""}
-                    </span>
-                    {l.label}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+        <ul className="absolute left-0 top-full z-40 mt-1 min-w-56 space-y-1 rounded-xl border bg-white p-2 shadow-xl dark:bg-slate-900">
+          {legend.map((l) => {
+            const on = !hidden.has(l.label);
+            return (
+              <li key={l.label}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = new Set(hidden);
+                    if (on) next.add(l.label);
+                    else next.delete(l.label);
+                    onChange(next);
+                  }}
+                  aria-pressed={on}
+                  className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-left text-sm font-semibold active:bg-slate-100"
+                  style={{ color: l.color }}
+                >
+                  <span className={`flex h-5 w-5 items-center justify-center rounded border-2 text-xs text-white`} style={{ borderColor: l.color, background: on ? l.color : "transparent" }}>
+                    {on ? "✓" : ""}
+                  </span>
+                  {l.label}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       ) : null}
     </div>
   );
