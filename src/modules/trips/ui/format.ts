@@ -184,3 +184,12 @@ export function languageName(code: string): string {
     return code;
   }
 }
+
+export const DISTANCE_LABELS = { any: "Anywhere", drive: "Driving distance", short_flight: "A short flight", long_flight: "A long flight is fine" } as const;
+export const PRIORITY_LABELS = { balance: "A good balance", price: "Lowest price", easy_travel: "Easy travel", weather: "Best weather", points: "Using points" } as const;
+export const WALKING_LABELS = { little: "Little walking", some: "Some walking", a_lot: "A lot of walking" } as const;
+export const FIT_LABELS = { good: "Good fit for you", ok: "OK fit", poor: "Weak fit" } as const;
+export const fitVariant = (level: keyof typeof FIT_LABELS) => (level === "good" ? "secondary" : level === "ok" ? "outline" : "warning") as "secondary" | "outline" | "warning";
+
+/** Opens the place in Google Maps, for a name nobody has a page for. */
+export const mapUrl = (name: string, near: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name}, ${near}`)}`;

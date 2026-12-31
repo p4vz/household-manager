@@ -67,48 +67,85 @@ export function dateInWords(iso: string): string {
 // Ideas: the wide end of the funnel
 // ---------------------------------------------------------------------------
 
+/** Paying with points: `program` has to be one the household can reach, so it can be tied to a card. */
+const PointsUse = z.object({
+  on: z.enum(["flight", "stay", "activity"]),
+  what: z.string().describe("The airline, hotel, resort or activity"),
+  program: z.string().describe("Copied exactly from DATA.pointsPrograms"),
+  how: z.string().describe("One sentence on how, and whether it is usually good value. No point prices from memory"),
+});
+export type PointsUse = z.infer<typeof PointsUse>;
+
+const Fit = z.object({ level: z.enum(["good", "ok", "poor"]), why: z.string().describe("One sentence, about the people in DATA.party") });
+const vibe = z.string().describe('Two to five words, e.g. "calm lake town", "lively beach resort", "late-night party strip"');
+const walking = z.enum(["little", "some", "a_lot"]).describe("On a normal day there, with a stroller along if a child is under 5");
+
 export const IdeasSchema = z.object({
   ideas: z.array(
     z.object({
-      title: z.string().describe("Short and concrete, e.g. \"Lakes and mountain trains in Switzerland\""),
+      title: z.string().describe('Short and concrete, e.g. "Lakes and mountain trains in Switzerland"'),
       where: z.string().describe("Region and country"),
       style: z.enum(["explore", "resort", "mix"]),
+      surprise: z.boolean().describe("True for a place they would probably not have thought of"),
       summary: z.string().describe("Two sentences on what the days would be like"),
-      highlights: z.array(z.string()).describe("Three key points to build around"),
+      vibe,
+      fit: Fit,
+      walking,
+      highlights: z.array(z.string()).describe("Three real sights or activities to build around"),
       tradeOff: z.string(),
       bestTime: z.string().describe("When in their window it is best, and why, in one sentence"),
       suggestedLeave: z.string().describe("A good leaving date inside their window, YYYY-MM-DD"),
       days: z.number().int().describe("Days away that suit it, counting both travel days"),
       travelHours: z.number().describe("Door to door, one way"),
+      gettingThere: z.string().describe('Nonstop or not, and from which home airport, e.g. "Nonstop from Newark" or "One stop, no nonstop exists"'),
       costLow: z.number().describe("USD, the whole family, everything included"),
       costHigh: z.number(),
       airport: z.string().describe("IATA code of the airport to fly into, or an empty string when driving"),
       glutenFree: z.string().describe("How a coeliac traveller would manage, or an empty string"),
+      points: z.array(PointsUse),
+      factRef: z.number().int().nullable().describe("The ref of the DATA.facts entry that says most about this place, or null"),
     }),
   ),
 });
 
-/** Kept options stay in the next round; dropped ones tell Claude what not to repeat. */
+/** Kept options go to the next round; dropped ones tell Claude what not to repeat. */
 export type Mark = "keep" | "drop" | null;
-export type PlanIdea = z.infer<typeof IdeasSchema>["ideas"][number] & { id: string; mark: Mark };
+export type PlanIdea = Omit<z.infer<typeof IdeasSchema>["ideas"][number], "factRef"> & { id: string; mark: Mark; source: string };
 
 const airport = (s: string | undefined) => (s && /^[A-Z]{3}$/.test(s.trim().toUpperCase()) ? s.trim().toUpperCase() : "");
 const isoDay = (s: string | undefined) => (s && z.iso.date().safeParse(s).success ? s : "");
+const costs = (r: { costLow: number; costHigh: number }) => ({
+  costLow: Math.max(0, Math.round(Math.min(r.costLow, r.costHigh))),
+  costHigh: Math.max(0, Math.round(Math.max(r.costLow, r.costHigh))),
+});
 
-export function checkIdeas(ideas: z.infer<typeof IdeasSchema>["ideas"]): Omit<PlanIdea, "id" | "mark">[] {
+/** A link counts only when the web search really returned that page. */
+export function knownUrl(url: string | null | undefined, sources: { url: string }[]): string {
+  const bare = (u: string) => u.trim().replace(/[#?].*$/, "").replace(/\/$/, "").toLowerCase();
+  return url?.startsWith("https://") && sources.some((s) => bare(s.url) === bare(url)) ? url.trim() : "";
+}
+
+/** `facts` are the looked-up ones the ideas may point to by number. */
+export function checkIdeas(ideas: z.infer<typeof IdeasSchema>["ideas"], facts: { url: string }[]): Omit<PlanIdea, "id" | "mark">[] {
   return ideas
     .filter((i) => i.title.trim() && i.where.trim())
-    .map((i) => ({
+    .map(({ factRef, ...i }) => ({
       ...i,
+      ...costs(i),
       days: Math.max(1, i.days),
       highlights: i.highlights.slice(0, 4),
       travelHours: Math.max(0, i.travelHours),
-      costLow: Math.max(0, Math.round(Math.min(i.costLow, i.costHigh))),
-      costHigh: Math.max(0, Math.round(Math.max(i.costLow, i.costHigh))),
       airport: airport(i.airport),
       suggestedLeave: isoDay(i.suggestedLeave),
+      source: factRef == null ? "" : (facts[factRef]?.url ?? ""),
     }))
     .slice(0, 8);
+}
+
+/** Puts new options first under short ids ("i7"), which survive the scrubber and can be named in the chat. */
+export function addOptions<T extends { id: string }, N>(prefix: string, old: T[], fresh: N[]): (T | (N & { id: string; mark: Mark }))[] {
+  const last = Math.max(0, ...old.map((o) => Number(o.id.slice(prefix.length)) || 0));
+  return [...fresh.map((f, n) => ({ ...f, id: `${prefix}${last + n + 1}`, mark: null as Mark })), ...old].slice(0, 30);
 }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +161,9 @@ export const RoutesSchema = z.object({
       summary: z.string(),
       tradeOff: z.string().describe("The main reason not to choose this route"),
       airport: z.string().describe("IATA code of the airport they fly into, or an empty string when driving"),
+      airportHome: z.string().describe("IATA code of the airport they fly home from, usually the same one"),
+      gettingThere: z.string().describe("Nonstop or not. If a stop can't be avoided: where, how long, food, somewhere to rest, and which lounges in DATA.loungeAccess are there"),
+      points: z.array(PointsUse),
       suggestedLeave: z.string().describe("A good leaving date inside their window, YYYY-MM-DD"),
       whyThen: z.string().describe("Why that date: price, crowds, weather or opening times. One sentence"),
       arrivalDay: z.number().int().describe("0 if they reach the first stop on the day they leave home, 1 after an overnight journey"),
@@ -135,6 +175,10 @@ export const RoutesSchema = z.object({
           country: z.string().describe('Full English name, e.g. "Switzerland", "United States"'),
           nights: z.number().int(),
           why: z.string(),
+          vibe,
+          fit: Fit,
+          walking,
+          sights: z.array(z.object({ name: z.string().describe("Real name, as on a map"), what: z.string().describe("A few words") })).describe("Three to five real sights or activities"),
           stayIdea: z.string().describe("What kind of place to stay in, or the resort"),
           stayPerNight: z.number().nullable().describe("USD for the family per night, estimated"),
           glutenFree: z.string().describe("How a coeliac traveller would manage here, or an empty string"),
@@ -161,11 +205,39 @@ export const RoutesSchema = z.object({
 });
 
 export type PlanRoute = z.infer<typeof RoutesSchema>["routes"][number];
-export type SavedRoute = PlanRoute & { id: string; mark: Mark };
 
-/** Routes saved before the funnel have no id, mark, airport or suggested date. */
-export function readRoute(r: PlanRoute | SavedRoute, i: number): SavedRoute {
-  return { ...{ id: String(i), mark: null, airport: "", suggestedLeave: "", whyThen: "" }, ...r };
+/** What a web lookup found for one named place, sight, key point or ticket. */
+export type Vetted = { found: "yes" | "no" | "unsure"; url: string; price: number | null; priceNote: string };
+export type HotelOption = { name: string; total: number; taxesIn: boolean; rating: number | null; reviews: number | null; stars: string | null; url: string };
+/** Live prices for one set of dates. A part that could not be checked says why. */
+export type RoutePrices = {
+  checkedOn: string;
+  leave: string;
+  nights: number[];
+  flight: { total: number; detail: string; url: string; from: string; otherDates: { leave: string; price: number }[] } | { error: string } | null;
+  stays: ({ options: HotelOption[]; url: string } | { error: string })[];
+};
+export type SavedRoute = PlanRoute & {
+  id: string;
+  mark: Mark;
+  /** The leaving date they settled on. Null: the best one found. */
+  leave: string | null;
+  /** By lower-case name. Null until the lookup has run. */
+  vetted: Record<string, Vetted> | null;
+  prices: RoutePrices | null;
+  pricingSince: string | null;
+};
+export const vetKey = (name: string) => name.trim().toLowerCase();
+
+type OldRoute = Partial<SavedRoute> & Pick<PlanRoute, "title" | "summary" | "tradeOff" | "arrivalDay" | "costLow" | "costHigh" | "legs" | "keyPoints"> & { stops: (Partial<PlanRoute["stops"][number]> & Pick<PlanRoute["stops"][number], "place" | "country" | "nights" | "why" | "stayIdea" | "stayPerNight" | "glutenFree">)[] };
+
+/** Routes saved by the first version of the planner lack everything added since. */
+export function readRoute(r: OldRoute, i: number): SavedRoute {
+  return {
+    ...{ id: `r${i + 1}`, mark: null, leave: null, vetted: null, prices: null, pricingSince: null, airport: "", airportHome: "", gettingThere: "", points: [], suggestedLeave: "", whyThen: "" },
+    ...r,
+    stops: r.stops.map((s) => ({ ...{ vibe: "", fit: { level: "ok" as const, why: "" }, walking: "some" as const, sights: [] }, ...s })),
+  };
 }
 
 const positive = (n: number | null): number | null => (n != null && Number.isFinite(n) && n > 0 ? Math.round(n) : null);
@@ -194,11 +266,11 @@ export function checkRoutes(routes: PlanRoute[], length: { min: number; max: num
       return {
         ...r,
         arrivalDay,
+        ...costs(r),
         airport: airport(r.airport),
+        airportHome: airport(r.airportHome),
         suggestedLeave: isoDay(r.suggestedLeave),
         stops,
-        costLow: Math.max(0, Math.round(Math.min(r.costLow, r.costHigh))),
-        costHigh: Math.max(0, Math.round(Math.max(r.costLow, r.costHigh))),
         legs: r.legs.map((l) => ({ ...l, hours: Math.max(0, l.hours), cost: positive(l.cost) })),
         keyPoints: r.keyPoints.filter((k) => k.day >= arrivalDay && k.day < last).map((k) => ({ ...k, cost: positive(k.cost) })),
       };
@@ -212,13 +284,19 @@ export function checkRoutes(routes: PlanRoute[], length: { min: number; max: num
  * The same route with a different number of nights in each place. Key
  * points move with the place they are in; ones that no longer fit go.
  */
-export function withNights(route: PlanRoute, nights: number[]): PlanRoute {
+export function withNights<R extends PlanRoute>(route: R, nights: number[]): R {
   const stops = route.stops.map((s, i) => ({ ...s, nights: Math.min(30, Math.max(1, Math.round(nights[i] ?? s.nights))) }));
   const starts = (list: { nights: number }[]) => list.map((_, i) => route.arrivalDay + list.slice(0, i).reduce((n, s) => n + s.nights, 0));
   const [before, after] = [starts(route.stops), starts(stops)];
+  // More nights cost more: everything but the journeys grows with them.
+  const total = (list: { nights: number }[]) => list.reduce((n, s) => n + s.nights, 0);
+  const daily = Math.max(0, (route.costLow + route.costHigh) / 2 - route.legs.reduce((n, l) => n + (l.cost ?? 0), 0)) / Math.max(1, total(route.stops));
+  const more = Math.round(daily * (total(stops) - total(route.stops)));
   return {
     ...route,
     stops,
+    costLow: Math.max(0, route.costLow + more),
+    costHigh: Math.max(0, route.costHigh + more),
     keyPoints: route.keyPoints.flatMap((k) => {
       const at = before.findLastIndex((d) => d <= k.day);
       const into = k.day - before[at];
@@ -255,10 +333,11 @@ export function routeStops(route: PlanRoute, startDate: string): PlannedStop[] {
   });
 }
 
-const ESTIMATE = "The cost is an estimate. Check the real price before booking.";
+const ESTIMATE = "The cost is Claude's guess, not a checked price.";
 const joinNotes = (...parts: (string | null | false)[]) => parts.filter((p): p is string => Boolean(p && p.trim())).join("\n");
 
-export function routeSteps(route: PlanRoute, startDate: string): PlannedStep[] {
+/** `from` says where each cost came from, by "leg0", "stay1" and "key2". */
+export function routeSteps(route: PlanRoute, startDate: string, from: Record<string, string> = {}): PlannedStep[] {
   const stops = routeStops(route, startDate);
   const steps: PlannedStep[] = [];
   route.legs.forEach((leg, i) => {
@@ -273,7 +352,7 @@ export function routeSteps(route: PlanRoute, startDate: string): PlannedStep[] {
       firmness: leg.mode === "flight" ? "fixed" : "flexible",
       bookingStatus: leg.mode === "flight" ? "needs_booking" : "idea",
       cost: leg.cost,
-      notes: joinNotes(leg.note, leg.hours > 0 && `About ${leg.hours} h.`, leg.cost != null && ESTIMATE),
+      notes: joinNotes(leg.note, leg.hours > 0 && `About ${leg.hours} h.`, leg.cost != null && (from[`leg${i}`] ?? ESTIMATE)),
     });
   });
   route.stops.forEach((s, i) => {
@@ -287,10 +366,10 @@ export function routeSteps(route: PlanRoute, startDate: string): PlannedStep[] {
       firmness: "fixed",
       bookingStatus: "needs_booking",
       cost,
-      notes: joinNotes(s.stayIdea, s.glutenFree && `Gluten-free: ${s.glutenFree}`, cost != null && ESTIMATE),
+      notes: joinNotes(s.stayIdea, s.glutenFree && `Gluten-free: ${s.glutenFree}`, cost != null && (from[`stay${i}`] ?? ESTIMATE)),
     });
   });
-  for (const k of route.keyPoints) {
+  for (const [i, k] of route.keyPoints.entries()) {
     const on = addDays(startDate, k.day);
     steps.push({
       stop: stopOn(stops, on),
@@ -301,7 +380,7 @@ export function routeSteps(route: PlanRoute, startDate: string): PlannedStep[] {
       firmness: k.firmness,
       bookingStatus: k.bookAhead ? "needs_booking" : "idea",
       cost: k.cost,
-      notes: joinNotes(k.note, k.cost != null && ESTIMATE),
+      notes: joinNotes(k.note, k.cost != null && (from[`key${i}`] ?? ESTIMATE)),
     });
   }
   return steps;
@@ -495,4 +574,30 @@ export function lengthNote(route: PlanRoute, when: WhenDials): string | null {
   const { min, max } = nightsRange(when);
   const n = routeNights(route);
   return when.days == null || (n >= min && n <= max) ? null : n < min ? "Shorter than you asked for." : "Longer than you asked for.";
+}
+
+// ---------------------------------------------------------------------------
+// One decision at a time
+// ---------------------------------------------------------------------------
+
+export type Decision = { id: string; title: string; why: string; opensOn: string | null };
+
+/** The one thing to settle next on a trip, and how far along the bookings are. */
+export function nextDecision<T extends OrderStep>(steps: T[], order: ReturnType<typeof bookingOrder<T>>): { next: Decision | null; booked: number; total: number } {
+  const on = steps.filter((s) => s.bookingStatus !== "cancelled" && s.bookingStatus !== "idea");
+  const booked = on.filter((s) => s.bookingStatus === "booked" || s.bookingStatus === "confirmed").length;
+  const step = order.now[0] ?? order.later[0] ?? order.canWait[0];
+  const verb = step?.kind === "lodging" && /^stay in /i.test(step.title) ? `choose where to ${step.title[0].toLowerCase()}${step.title.slice(1)}` : step && `book ${step.title}`;
+  const why = !step
+    ? ""
+    : step === order.later[0] && !order.now.length
+      ? "Booking hasn't opened yet. Nothing else has to be decided before then."
+      : step.kind === "flight"
+        ? "The dates of everything else hang on it."
+        : step.kind === "lodging"
+          ? "Family rooms go early, and a free cancellation rate keeps this easy to change."
+          : step.firmness === "optional"
+            ? "Everything that matters is booked. This one can wait or be dropped."
+            : "It has a fixed day and can sell out.";
+  return { next: step ? { id: step.id, title: verb, why, opensOn: step.bookingOpensOn } : null, booked, total: on.length };
 }

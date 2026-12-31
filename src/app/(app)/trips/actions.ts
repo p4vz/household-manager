@@ -9,6 +9,7 @@ import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import {
   BOOKING_STATUSES,
   DAY_PARTS,
+  DISTANCES,
   DOCUMENT_KINDS,
   FIRMNESS,
   FlightQuerySchema,
@@ -17,11 +18,21 @@ import {
   ITINERARY_KINDS,
   MAX_DOCUMENT_BYTES,
   PACES,
+  PRIORITIES,
   PROGRAM_IDS,
   PACKING_CATEGORIES,
   SPLITS,
   TRIP_TYPES,
   addBackup,
+  adjustRoute,
+  askForRound,
+  changeDials,
+  checkRoutePrices,
+  findStays,
+  markOption,
+  pickStay,
+  sayInPlan,
+  showStage,
   addDestination,
   addDiningPlace,
   addDocument,
@@ -66,7 +77,6 @@ import {
   openDocument,
   pickOption,
   recordQuizAttempt,
-  retryPlan,
   runPlan,
   saveDietProfile,
   saveEmergencyInfo,
@@ -187,62 +197,122 @@ export async function setBookingCodeSharingAction(f: FormData) {
 // ---------- planning ----------
 
 const wish = z.string().max(1000).nullable();
-const PlanForm = z.object({
-  idea: z.string({ error: "Say where, or what kind of trip" }).min(3, "Say where, or what kind of trip").max(1500),
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+const count = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
+/** Every dial has a default, so none of them can stop a plan from starting. */
+const Dials = z.object({
+  idea: z.string().max(1500),
   tripType: z.enum(TRIP_TYPES),
-  earliest: isoDate,
-  latest: isoDate,
-  nights: z.coerce.number().int().min(1).max(30),
+  when: z.object({
+    mode: z.enum(["months", "around", "any"]),
+    months: z.array(month).max(24),
+    around: isoDate.nullable(),
+    plusMinus: count(0, 60),
+    days: count(1, 45).nullable(),
+    daysPlusMinus: count(0, 14),
+    note: z.string().max(200).nullable(),
+  }),
   flyFrom: z.string().max(80),
+  distance: z.enum(DISTANCES),
+  priority: z.enum(PRIORITIES),
+  bases: count(1, 10).nullable(),
+  nonstop: z.boolean(),
   budget: money,
   pace: z.enum(PACES),
   split: z.enum(SPLITS),
-  maxTravelHours: z.coerce.number().min(1).max(30).nullable(),
+  maxTravelHours: z.coerce.number().min(1).max(40).nullable(),
   stays: wish,
   mustDos: wish,
   avoid: wish,
-  travelerIds: z.array(id).max(12),
-  adults: z.coerce.number().int().min(0).max(8),
-  childAges: z.array(z.coerce.number().int().min(0).max(17)).max(8),
 });
-const plan = authedAction(PlanForm, async (input) => {
-  const requestId = await startPlan(input);
-  after(() => runPlan(requestId));
-  return requestId;
-});
+const readDials = (f: FormData) => {
+  const months = f.getAll("months").filter((m): m is string => typeof m === "string" && m !== "");
+  const around = str(f, "around");
+  return {
+    idea: str(f, "idea") ?? "Surprise us",
+    tripType: str(f, "tripType") ?? "either",
+    when: {
+      // A date is more exact than a month, so it wins when both are filled in.
+      mode: around ? "around" : months.length ? "months" : "any",
+      months,
+      around,
+      plusMinus: str(f, "plusMinus") ?? 3,
+      days: str(f, "days"),
+      daysPlusMinus: str(f, "daysPlusMinus") ?? 2,
+      note: str(f, "whenNote"),
+    },
+    flyFrom: str(f, "flyFrom") ?? "PHL, EWR, JFK",
+    distance: str(f, "distance") ?? "any",
+    priority: str(f, "priority") ?? "balance",
+    bases: str(f, "bases"),
+    nonstop: str(f, "nonstop") === "only",
+    budget: str(f, "budget"),
+    pace: str(f, "pace") ?? "balanced",
+    split: str(f, "split") ?? "sometimes",
+    maxTravelHours: str(f, "maxTravelHours"),
+    stays: str(f, "stays"),
+    mustDos: str(f, "mustDos"),
+    avoid: str(f, "avoid"),
+  };
+};
 
+const plan = authedAction(
+  Dials.extend({ travelerIds: z.array(id).max(12), adults: count(0, 8), childAges: z.array(count(0, 17)).max(8) }),
+  async (input) => {
+    const requestId = await startPlan(input);
+    after(() => runPlan(requestId));
+    return requestId;
+  },
+);
 export async function startPlanAction(f: FormData) {
   let requestId = "";
   // On an error, hand back what was typed so it isn't lost.
-  const typed = new URLSearchParams(["idea", "earliest", "latest", "nights"].flatMap((k) => (str(f, k) ? [[k, str(f, k)!]] : [])));
+  const typed = new URLSearchParams([...f].flatMap(([k, v]) => (typeof v === "string" && v && !k.startsWith("$") && k !== "travelerIds" ? [[k, v]] : [])));
   await guarded(`/trips/plan?${typed}`, async () => {
-    requestId = await plan({
-      idea: str(f, "idea"),
-      tripType: str(f, "tripType") ?? "either",
-      earliest: str(f, "earliest"),
-      latest: str(f, "latest"),
-      nights: str(f, "nights"),
-      flyFrom: str(f, "flyFrom") ?? "PHL",
-      budget: str(f, "budget"),
-      pace: str(f, "pace") ?? "balanced",
-      split: str(f, "split") ?? "sometimes",
-      maxTravelHours: str(f, "maxTravelHours"),
-      stays: str(f, "stays"),
-      mustDos: str(f, "mustDos"),
-      avoid: str(f, "avoid"),
-      travelerIds: f.getAll("travelerIds"),
-      adults: str(f, "adults") ?? 0,
-      childAges: lines(str(f, "childAges")),
-    });
+    requestId = await plan({ ...readDials(f), travelerIds: f.getAll("travelerIds"), adults: str(f, "adults") ?? 0, childAges: lines(str(f, "childAges")) });
   });
   redirect(`/trips/plan/${requestId}`);
 }
 
-const retry = authedAction(z.object({ id }), async ({ id }) => {
-  if (await retryPlan(id)) after(() => runPlan(id));
+const dials = authedAction(Dials.extend({ id }), ({ id, ...d }) => changeDials(id, d));
+export async function changeDialsAction(f: FormData) {
+  await guarded(backTo(f), () => dials({ id: str(f, "id"), ...readDials(f) }));
+}
+
+const optionId = z.string().regex(/^[ir]\d{1,4}$/);
+const round = authedAction(
+  z.object({ id, kind: z.enum(["again", "ideas", "routes"]), ideaIds: z.array(optionId).max(4) }),
+  async ({ id, kind, ideaIds }) => {
+    if (await askForRound(id, kind === "routes" ? { kind, ideaIds } : kind === "ideas" ? { kind } : "again")) after(() => runPlan(id));
+  },
+);
+export async function nextRoundAction(f: FormData) {
+  await guarded(backTo(f), () => round({ id: str(f, "id"), kind: str(f, "kind"), ideaIds: f.getAll("ideaIds") }));
+}
+
+const mark = authedAction(z.object({ id, option: optionId, mark: z.enum(["keep", "drop"]).nullable() }), (p) => markOption(p.id, p.option, p.mark));
+export async function markOptionAction(f: FormData) {
+  await guarded(backTo(f), () => mark({ id: str(f, "id"), option: str(f, "option"), mark: str(f, "mark") }));
+}
+
+const stage = authedAction(z.object({ id, stage: z.enum(["ideas", "routes"]) }), (p) => showStage(p.id, p.stage));
+export async function showStageAction(f: FormData) {
+  await guarded(backTo(f), () => stage({ id: str(f, "id"), stage: str(f, "stage") }));
+}
+
+const say = authedAction(z.object({ id, text: z.string({ error: "Write a message first" }).min(1).max(1500) }), async ({ id, text }, user) => {
+  if (await sayInPlan(id, viewerFromLabel(user.owner), text)) after(() => runPlan(id));
 });
-export async function retryPlanAction(f: FormData) {
-  await guarded(backTo(f), () => retry({ id: str(f, "id") }));
+export async function sayInPlanAction(f: FormData) {
+  await guarded(backTo(f), () => say({ id: str(f, "id"), text: str(f, "text") }));
+}
+
+const adjust = authedAction(z.object({ id, route: optionId, nights: z.array(count(1, 30)).max(12), leave: isoDate.nullable(), check: z.boolean() }), async ({ id, route, check, ...p }) => {
+  await adjustRoute(id, route, p);
+  if (check) after(() => checkRoutePrices(id, route));
+});
+export async function adjustRouteAction(f: FormData) {
+  await guarded(backTo(f), () => adjust({ id: str(f, "id"), route: str(f, "route"), nights: f.getAll("nights"), leave: str(f, "leave"), check: str(f, "check") === "yes" }));
 }
 
 const dropPlan = authedAction(z.object({ id }), ({ id }) => deletePlan(id));
@@ -251,7 +321,7 @@ export async function deletePlanAction(f: FormData) {
   redirect("/trips/plan");
 }
 
-const choose = authedAction(z.object({ id, route: z.coerce.number().int().min(0).max(5), startDate: isoDate }), async ({ id, route, startDate }) => {
+const choose = authedAction(z.object({ id, route: optionId, startDate: isoDate }), async ({ id, route, startDate }) => {
   const trip = await chooseRoute(id, route, startDate);
   const slots = await claimIdeas(trip.id);
   after(() => fillIdeas(trip.id, slots));
@@ -263,6 +333,15 @@ export async function chooseRouteAction(f: FormData) {
     slug = await choose({ id: str(f, "id"), route: str(f, "route"), startDate: str(f, "startDate") });
   });
   redirect(`/trips/${slug}/plan`);
+}
+
+const lookForStays = authedAction(z.object({ id }), ({ id }) => findStays(id));
+export async function findStaysAction(f: FormData) {
+  await guarded(backTo(f), () => lookForStays({ id: str(f, "id") }));
+}
+const settleStay = authedAction(z.object({ id, name: z.string().min(1).max(120) }), (p) => pickStay(p.id, p.name));
+export async function pickStayAction(f: FormData) {
+  await guarded(backTo(f), () => settleStay({ id: str(f, "id"), name: str(f, "name") }));
 }
 
 const ideas = authedAction(z.object({ tripId: id, slotId: optId }), async ({ tripId, slotId }) => {
