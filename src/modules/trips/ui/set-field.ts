@@ -17,7 +17,9 @@ export function alreadySays(form: HTMLFormElement, name: string, value: string):
   const { all, boxes } = fieldsOf(form, name);
   if (boxes.length) return [...new Set(list(value))].sort().join() === boxes.filter((b) => b.checked).map((b) => b.value).sort().join();
   const now = all[0]?.value.trim() ?? "";
-  return now === value.trim() || (now !== "" && Number(now) === Number(value));
+  // A shorter version of what is there would only lose something.
+  const shorter = all[0] instanceof HTMLTextAreaElement && now.toLowerCase().includes(value.trim().toLowerCase().replace(/\.$/, ""));
+  return shorter || now === value.trim() || (now !== "" && Number(now) === Number(value));
 }
 
 /** The value in the words the form uses, such as an option's text. */
