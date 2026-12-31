@@ -154,7 +154,10 @@ const Deal = z.object({
 const DealsAnswer = z.object({ deals: z.array(z.unknown()).catch([]).default([]) });
 
 export const nightsAway = (f: { leave: string; back: string }) => Math.round((Date.parse(f.back) - Date.parse(f.leave)) / 86_400_000);
-export const googleFlights = (url: string | undefined) => (url?.startsWith("https://www.google.com/travel/") ? url : "https://www.google.com/travel/flights");
+type Leg = { from: string; to: string; leave: string; back: string };
+/** Google Flights opened on this very flight pair. It opens for one adult, so its price is per person. */
+export const flightsPage = (f: Leg) => `https://www.google.com/travel/flights?${new URLSearchParams({ q: `Flights from ${f.from} to ${f.to} on ${f.leave} through ${f.back}`, curr: "USD" })}`;
+export const googleFlights = (url: string | undefined, f: Leg) => (url?.startsWith("https://www.google.com/travel/") ? url : flightsPage(f));
 
 const inScope = (f: { country: string; place: string }, scope: FareScope) => {
   const wanted = scope.countries.map((c) => c.toLowerCase());
@@ -179,7 +182,7 @@ export function readExplore(body: unknown, b: PlanBrief, scope: FareScope, x: { 
   const fares = a.data.destinations.flatMap((raw): Fare[] => {
     const d = Spot.safeParse(raw);
     if (!d.success) return [];
-    const f: Fare = { place: d.data.name.slice(0, 80), country: d.data.country.slice(0, 60), ...x, to: d.data.destination_airport.code, price: Math.round(d.data.flight_price), usual: null, stops: d.data.number_of_stops ?? null, minutes: d.data.flight_duration ?? null, airline: d.data.airline?.slice(0, 60) ?? "", url: googleFlights(undefined) };
+    const f: Fare = { place: d.data.name.slice(0, 80), country: d.data.country.slice(0, 60), ...x, to: d.data.destination_airport.code, price: Math.round(d.data.flight_price), usual: null, stops: d.data.number_of_stops ?? null, minutes: d.data.flight_duration ?? null, airline: d.data.airline?.slice(0, 60) ?? "", url: flightsPage({ ...x, to: d.data.destination_airport.code }) };
     return inScope(f, scope) && !(b.nonstop && f.stops) ? [f] : [];
   });
   return fares.sort((p, q) => Number(Boolean(p.stops)) - Number(Boolean(q.stops)) || p.price - q.price).slice(0, 12);
@@ -205,7 +208,7 @@ export function readDeals(body: unknown, b: PlanBrief, scope: FareScope, windows
       stops: d.data.stops ?? null,
       minutes: d.data.flight_duration ?? null,
       airline: d.data.airline?.slice(0, 60) ?? "",
-      url: googleFlights(d.data.flight_link),
+      url: googleFlights(d.data.flight_link, { from: d.data.departure_airport_code, to: d.data.arrival_airport_code, leave: d.data.outbound_date, back: d.data.return_date }),
     };
     const n = nightsAway(f);
     return inScope(f, scope) && n >= nights.min && n <= nights.max && inWindows(windows, f.leave) && !(b.nonstop && f.stops) ? [f] : [];

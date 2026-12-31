@@ -5,7 +5,7 @@ import { serpSearch } from "@/core/net/serpapi";
 import { addDays, householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { judgeFares, readWish } from "./ai-plan";
 import { archiveTrip, cancelTrip, createTripWithStops, publishTrip } from "./api";
-import { ANYWHERE, FARE_TEXT, byWorth, dealsParams, exploreParams, exploresFor, fareReason, keptTargets, nightsAway, pairsFor, readDeals, readExplore, roundCost, wishKey, type Fare, type FareTarget } from "./fares";
+import { ANYWHERE, FARE_TEXT, byWorth, dealsParams, exploreParams, exploresFor, fareReason, flightsPage, keptTargets, nightsAway, pairsFor, readDeals, readExplore, roundCost, wishKey, type Fare, type FareTarget } from "./fares";
 import { getPlanRequest } from "./funnel";
 import { noonOn, type PlanBrief } from "./planning";
 import { isNewDeal } from "./prices";
@@ -130,7 +130,7 @@ async function look(request: Request, s: Search, today: string): Promise<string 
       }
       return readCalendar(a.body, windows)
         .slice(0, 3)
-        .map((d) => ({ place: to.name, country: "", from, to: to.code, leave: d.leave, back: addDays(d.leave, nights), price: d.price, usual: null, stops: nonstop ? 0 : null, minutes: null, airline: "", url: "https://www.google.com/travel/flights" }));
+        .map((d) => ({ place: to.name, country: "", from, to: to.code, leave: d.leave, back: addDays(d.leave, nights), price: d.price, usual: null, stops: nonstop ? 0 : null, minutes: null, airline: "", url: flightsPage({ from, to: to.code, leave: d.leave, back: addDays(d.leave, nights) }) }));
     };
     const pairs = pairsFor(home, targets, s.round - 1);
     found = (await Promise.all(pairs.map((p) => calendar(p, true)))).flat();

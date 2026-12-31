@@ -33,6 +33,7 @@ describe("fares", () => {
     const spot = (name: string, code: string, flight_price: number, number_of_stops: number, country = "Switzerland") => ({ name, country, flight_price, number_of_stops, destination_airport: { code } });
     const body = { destinations: [spot("Geneva", "GVA", 3000, 1), spot("Zurich", "ZRH", 3500, 0), spot("Dublin", "DUB", 2000, 0, "Ireland"), { name: "No price" }] };
     expect(readExplore(body, brief, { ...ANYWHERE, region: "europe", countries: ["Switzerland"] }, looks[0]).map((f) => f.to)).toEqual(["ZRH", "GVA"]);
+    expect(readExplore(body, brief, ANYWHERE, looks[0])[0].url).toContain(`q=Flights+from+PHL+to+DUB+on+${looks[0].leave}+through+${looks[0].back}`);
   });
   it("tells about a fare within their limit, or well below usual when there is none", () => {
     expect(fareReason({ price: 2400, usual: 3600 }, 2000, [])).toBeNull();
