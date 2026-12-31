@@ -47,22 +47,27 @@ export async function runStructured<S extends z.ZodType, P>(opts: {
   timeoutMs?: number;
   /** Small, frequent jobs: use Gemini when its key is saved, else the chosen provider. */
   prefer?: "gemini";
+  /** How long Gemini gets before the chosen provider answers instead. Short when someone is waiting. */
+  quickMs?: number;
 }): Promise<z.infer<S>> {
   const settings = await getAiSettings();
   const prompt = `${opts.task}\n\nDATA (JSON):\n${JSON.stringify(opts.payload)}`;
   if (opts.prefer === "gemini" && settings.provider !== "gemini" && (await getApiKey("gemini"))) {
+    const started = Date.now();
     try {
       const quick = await generateText({
         model: await languageModel({ ...settings, provider: "gemini" }, opts.tier),
         system: opts.system,
         prompt,
         output: Output.object({ schema: opts.schema }),
+        // These are small jobs; thinking longer only makes people wait.
+        reasoning: "low",
         maxRetries: 1,
-        abortSignal: AbortSignal.timeout(45_000),
+        abortSignal: AbortSignal.timeout(opts.quickMs ?? 45_000),
       });
       return quick.output as z.infer<S>;
     } catch (err) {
-      console.warn(`[ai] Gemini failed (${err instanceof Error ? err.message : "unknown"}); using the main provider instead`);
+      console.warn(`[ai] Gemini failed after ${Math.round((Date.now() - started) / 1000)} s (${err instanceof Error ? err.message : "unknown"}); using the main provider instead`);
     }
   }
   const sub = await viaSubscription(settings, (token) =>

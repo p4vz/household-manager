@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { dealStage, wantedWatches, watchKey, type AutoStep } from "@/modules/trips/auto";
-import { ANYWHERE, byWorth, checkScope, dealsParams, fareReason, pairsFor, readDeals } from "@/modules/trips/fares";
+import { ANYWHERE, byWorth, checkScope, dealsParams, exploreParams, exploresFor, fareReason, pairsFor, readDeals, readExplore } from "@/modules/trips/fares";
 import { omioPage, readCars, readOmioIds, readRail } from "@/modules/trips/ground";
 import type { PlanBrief } from "@/modules/trips/planning";
 import { spokenDate, spokenNumber, spokenValue } from "@/modules/trips/spoken";
@@ -24,6 +24,16 @@ describe("fares", () => {
     expect(readDeals({ deals: [{ ...deal, stops: 1 }] }, { ...brief, nonstop: true }, ANYWHERE, windows)).toEqual([]);
     expect(readDeals("junk", brief, ANYWHERE, windows)).toEqual([]);
   });
+  it("explores a part of the world on dates inside their window, different ones each look", () => {
+    const looks = [0, 1, 2].flatMap((r) => exploresFor(["PHL", "EWR"], windows, 7, r));
+    expect(looks.every((x) => x.leave >= "2027-06-01" && x.leave <= "2027-06-30" && Date.parse(x.back) - Date.parse(x.leave) === 7 * 86_400_000)).toBe(true);
+    expect(new Set(looks.map((x) => x.leave)).size).toBe(6);
+    expect(new Set(looks.map((x) => x.from)).size).toBe(2);
+    expect(exploreParams(brief, "europe", looks[0], party)).toMatchObject({ arrival_area_id: "/m/02j9z", departure_id: "PHL", outbound_date: looks[0].leave, children: "2", stops: "2" });
+    const spot = (name: string, code: string, flight_price: number, number_of_stops: number, country = "Switzerland") => ({ name, country, flight_price, number_of_stops, destination_airport: { code } });
+    const body = { destinations: [spot("Geneva", "GVA", 3000, 1), spot("Zurich", "ZRH", 3500, 0), spot("Dublin", "DUB", 2000, 0, "Ireland"), { name: "No price" }] };
+    expect(readExplore(body, brief, { ...ANYWHERE, region: "europe", countries: ["Switzerland"] }, looks[0]).map((f) => f.to)).toEqual(["ZRH", "GVA"]);
+  });
   it("tells about a fare within their limit, or well below usual when there is none", () => {
     expect(fareReason({ price: 2400, usual: 3600 }, 2000, [])).toBeNull();
     expect(fareReason({ price: 1900, usual: null }, 2000, [])).toBe("limit");
@@ -39,7 +49,7 @@ describe("fares", () => {
     expect(new Set(seen).size).toBe(6);
   });
   it("drops airport codes that aren't codes", () => {
-    expect(checkScope({ targets: [{ code: "zrh", name: "Zurich" }, { code: "Zurich", name: "x" }], countries: [" "], note: "n" })).toEqual({ targets: [{ code: "ZRH", name: "Zurich" }], countries: [], note: "n" });
+    expect(checkScope({ region: "anywhere", targets: [{ code: "zrh", name: "Zurich" }, { code: "Zurich", name: "x" }], countries: [" "], note: "n" })).toEqual({ region: null, targets: [{ code: "ZRH", name: "Zurich" }], countries: [], note: "n" });
   });
 });
 
