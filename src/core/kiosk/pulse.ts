@@ -21,7 +21,7 @@ import { getSetting, setSetting } from "@/core/settings/store";
 const KEY = "kiosk.revision";
 
 /** Pages whose data the kitchen screen or the phone hub shows. */
-const HUB_PATHS = ["/kiosk", "/family", "/calendar", "/maintenance", "/trips"];
+const HUB_PATHS = ["/kiosk", "/family", "/shopping", "/calendar", "/maintenance", "/trips"];
 
 export function isHubPath(path: string): boolean {
   return HUB_PATHS.some((p) => path === p || path.startsWith(`${p}/`));

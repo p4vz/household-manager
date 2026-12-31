@@ -26,7 +26,7 @@ describe("hub pulse schedule", () => {
   });
 
   it("moves the data indicator for the pages the hub shows, not for finance or settings", () => {
-    for (const p of ["/kiosk", "/family", "/calendar", "/maintenance", "/maintenance/binder", "/trips"]) expect(isHubPath(p)).toBe(true);
+    for (const p of ["/kiosk", "/family", "/shopping", "/calendar", "/maintenance", "/maintenance/binder", "/trips"]) expect(isHubPath(p)).toBe(true);
     for (const p of ["/finance", "/finance/rewards", "/settings", "/", "/kioskish"]) expect(isHubPath(p)).toBe(false);
   });
 });
