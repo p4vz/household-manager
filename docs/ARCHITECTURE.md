@@ -115,6 +115,16 @@ suggests welcome offers that normal spending would meet in time. Award seats
 are checked by the person on the airline's own free search; the app links to
 it and never transfers or redeems points.
 
+### Prices
+
+`modules/trips/prices.ts` (rules), `prices-store.ts` (database) and
+`core/net/serpapi.ts` (network). A watch is one Google Flights or Google
+Hotels search with fixed dates. The hourly notifications job looks watches
+up through SerpApi, spread out by `checkEvery()` so they fit the free 250
+searches a month, and stops when 10 are left. `dealReason()` decides what is
+worth a phone notification; `isNewDeal()` keeps the same price from being
+announced twice in two weeks.
+
 ## Finance ingestion
 
 - **SimpleFIN** (`modules/finance/ingest/simplefin.ts`, `sync.ts`). One

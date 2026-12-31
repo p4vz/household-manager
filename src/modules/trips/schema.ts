@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { PlanBrief, PlanRoute } from "./planning";
 import type { ProgramId } from "./points";
+import type { DealReason, PriceQuery } from "./prices";
 
 /**
  * Trip planner data model, ported from the standalone family trip assistant.
@@ -298,6 +299,52 @@ export const tripsPointsGoals = pgTable(
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("trips_points_goals_trip_idx").on(t.tripId)],
+);
+
+// ---------------------------------------------------------------------------
+// Price watches
+// ---------------------------------------------------------------------------
+
+/** A flight or hotel search whose cash price is looked up every few days. */
+export const tripsPriceWatches = pgTable(
+  "trips_price_watches",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => tripsTrips.id, { onDelete: "cascade" }),
+    query: jsonb("query").$type<PriceQuery>().notNull(),
+    /** Departure or check-in, copied from the query. Checks stop after it. */
+    startsOn: date("starts_on").notNull(),
+    /** Tell us at or below this, whole USD. Null: decide from the usual range. */
+    target: integer("target"),
+    /** Where to see the price, from the last answer. */
+    url: text("url"),
+    lastTriedOn: date("last_tried_on"),
+    lastError: text("last_error"),
+    /** The last price worth telling about. */
+    dealPrice: integer("deal_price"),
+    dealOn: date("deal_on"),
+    dealReason: text("deal_reason").$type<DealReason>(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("trips_price_watches_trip_idx").on(t.tripId)],
+);
+
+export const tripsPriceChecks = pgTable(
+  "trips_price_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    watchId: uuid("watch_id")
+      .notNull()
+      .references(() => tripsPriceWatches.id, { onDelete: "cascade" }),
+    checkedOn: date("checked_on").notNull(),
+    price: integer("price").notNull(),
+    detail: text("detail").notNull(),
+    typicalLow: integer("typical_low"),
+    typicalHigh: integer("typical_high"),
+  },
+  (t) => [uniqueIndex("trips_price_checks_uq").on(t.watchId, t.checkedOn)],
 );
 
 // ---------------------------------------------------------------------------

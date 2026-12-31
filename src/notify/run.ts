@@ -3,6 +3,7 @@ import { alreadySent, getPrefs, hasDevices, markSent, pruneSent, sendToMember, t
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { houseQuestions, largePurchases, largeThreshold } from "@/modules/finance/api";
 import { listReturnSuggestions, listReturns } from "@/modules/family/api";
+import { listDeals } from "@/modules/trips/api";
 import { listDueTasks, listProjects } from "@/modules/maintenance/api";
 import { addDays, dueCandidate, groupMessages, inSendingHours, LEAD_DAYS, type Candidate } from "./plan";
 
@@ -12,7 +13,7 @@ import { addDays, dueCandidate, groupMessages, inSendingHours, LEAD_DAYS, type C
  *
  * Who hears what:
  * - upkeep, registrations and inspections, and return deadlines on the shared
- *   list: both members;
+ *   list, and price drops on trips: both members;
  * - transactions to review: each member for joint accounts and their own,
  *   never the other's private accounts (finance applies the viewer rule);
  * - returns found in email: only the member whose mailbox it came from.
@@ -33,6 +34,7 @@ async function sharedCandidates(today: string): Promise<Candidate[]> {
     const c = dueCandidate("returns", { id: r.id, title: `${r.itemName} (${r.store})`, due: r.returnDeadline }, today, "/family");
     if (c) out.push(c);
   }
+  for (const d of await listDeals(today)) out.push({ type: "deals", ...d });
   return out;
 }
 

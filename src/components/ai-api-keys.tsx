@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 
-type Provider = "claude_subscription" | "anthropic" | "gemini" | "audd";
+type Provider = "claude_subscription" | "anthropic" | "gemini" | "audd" | "serpapi";
 type Result = { ok: boolean; message: string };
 
 export type KeyRowStatus = {

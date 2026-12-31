@@ -62,6 +62,8 @@ export { TRIP_TYPES, latestStart, routeStops, routeTravelHours } from "./plannin
 export * from "./planner";
 export { PROGRAMS, PROGRAM_IDS, TRANSFER_NOTES, defaultBookBy, isOldBalance, sourcesFor, type ProgramId } from "./points";
 export * from "./points-store";
+export { DEAL_TEXT, FlightQuerySchema, HotelQuerySchema } from "./prices";
+export * from "./prices-store";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -474,6 +476,15 @@ export { listCreditCards };
 
 export async function listTravelers() {
   return db().select().from(tripsTravelers).orderBy(asc(tripsTravelers.createdAt));
+}
+
+/** The household as a booking site counts it: adults, and children's ages on a day. */
+export async function partyFor(on: string): Promise<{ adults: number; childAges: number[] }> {
+  const all = await listTravelers();
+  return {
+    adults: all.filter((t) => t.kind === "adult").length || 2,
+    childAges: all.flatMap((t) => (t.kind === "child" ? [ageOn(t.birthdate, on)] : [])).filter((a): a is number => a != null && a >= 0 && a < 18),
+  };
 }
 
 export async function addTraveler(input: { name: string; kind: "adult" | "child"; birthdate: string | null; owner: "user1" | "user2" | null }) {
