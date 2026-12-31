@@ -1,16 +1,20 @@
 import "server-only";
-import { and, asc, desc, eq, gte, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
 import { getApiKey } from "@/core/ai/keys";
 import { db } from "@/core/db/client";
+import { outboundPublicGet } from "@/core/net/outbound";
 import { searchesLeft, serpSearch } from "@/core/net/serpapi";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
-import { DEAL_TEXT, checkEvery, dealReason, isDue, isNewDeal, readQuote, searchParams, startsOn, type PriceQuery } from "./prices";
+import { carParams, carPlaceParams, omioPage, railParams, readCarPlace, readCars, readOmioIds, readRail } from "./ground";
+import { DEAL_TEXT, checkEvery, dealReason, isDue, isNewDeal, readQuote, searchParams, startsOn, type PriceQuery, type Quote } from "./prices";
+import { saveStays, staysFor } from "./quotes-store";
 import { tripsPriceChecks, tripsPriceWatches, tripsTrips } from "./schema";
 
 /** Never spend the last of the month's searches on background checks. */
 const KEEP_BACK = 10;
 /** Each search can take a minute; the rest wait for the next hour. */
 const PER_RUN = 8;
+export { KEEP_BACK };
 
 const todayHere = (now: Date) => zonedParts(now, householdTimeZone()).date;
 
@@ -30,18 +34,62 @@ export async function setPriceTarget(id: string, target: number | null) {
 }
 
 export async function deletePriceWatch(id: string) {
-  await db().delete(tripsPriceWatches).where(eq(tripsPriceWatches.id, id));
+  // One the app added is kept as stopped, so it isn't added again.
+  const [stopped] = await db().update(tripsPriceWatches).set({ status: "stopped" }).where(and(eq(tripsPriceWatches.id, id), eq(tripsPriceWatches.auto, true))).returning({ id: tripsPriceWatches.id });
+  if (!stopped) await db().delete(tripsPriceWatches).where(eq(tripsPriceWatches.id, id));
 }
 
 /** Watches of trips that are on and dates still ahead. */
-async function activeWatches(today: string) {
+export async function activeWatches(today: string) {
   const rows = await db()
     .select({ watch: tripsPriceWatches })
     .from(tripsPriceWatches)
     .innerJoin(tripsTrips, eq(tripsTrips.id, tripsPriceWatches.tripId))
-    .where(and(gte(tripsPriceWatches.startsOn, today), eq(tripsTrips.status, "planned"), eq(tripsTrips.archived, false)))
+    .where(and(gte(tripsPriceWatches.startsOn, today), eq(tripsPriceWatches.status, "on"), eq(tripsTrips.status, "planned"), eq(tripsTrips.archived, false)))
     .orderBy(asc(tripsPriceWatches.lastTriedOn), asc(tripsPriceWatches.createdAt));
   return rows.map((r) => r.watch);
+}
+
+/** One look at a price, or a sentence saying why there is none. */
+async function quoteFor(q: PriceQuery, itemId: string | null, today: string): Promise<Quote | string> {
+  const search = async (params: Record<string, string>) => {
+    const a = await serpSearch(params);
+    return "error" in a ? { error: a.error, body: null } : { error: null, body: a.body };
+  };
+  if (q.kind === "flight" || q.kind === "hotel") {
+    const a = await search(searchParams(q));
+    return a.error ?? readQuote(q, a.body);
+  }
+  if (q.kind === "stay") {
+    const found = await staysFor(q.place, q.checkIn, q.checkOut, q);
+    if ("error" in found) return found.error;
+    // The Book tab offers the same places to choose from.
+    if (itemId) await saveStays(itemId, { checkedOn: today, checkIn: q.checkIn, checkOut: q.checkOut, options: found.options, error: null });
+    const best = [...found.options].sort((a, b) => a.total - b.total)[0];
+    return { price: best.total, detail: `${best.name}, the cheapest of ${found.options.length} well-rated ${found.options.length === 1 ? "place" : "places"}${best.taxesIn ? "" : ", before some taxes"}`, typicalLow: null, typicalHigh: null, url: best.url };
+  }
+  if (q.kind === "car") {
+    const at = await search(carPlaceParams(q.place));
+    const placeId = at.error ? null : readCarPlace(at.body);
+    if (!placeId) return at.error ?? "Skyscanner doesn't know a pick-up place by that name.";
+    const a = await search(carParams(q, placeId));
+    return a.error ?? readCars(a.body, q);
+  }
+  const ids = await omioIds(q.from, q.to);
+  if (!ids) return `Omio has no page for ${q.from} to ${q.to}, so this one has to be looked up by hand.`;
+  const a = await search(railParams(q, ids));
+  return a.error ?? readRail(a.body, q);
+}
+
+/** The town ids Omio needs, from its public page. Only the two names are sent. */
+async function omioIds(from: string, to: string) {
+  try {
+    const res = await outboundPublicGet(omioPage(from, to), { headers: { accept: "text/html", "accept-language": "en" } });
+    return res.ok ? readOmioIds(await res.text()) : null;
+  } catch (err) {
+    console.warn(`[trips] Omio page failed: ${err instanceof Error ? err.message : err}`);
+    return null;
+  }
 }
 
 /** Looks the price up and records it. One check a day per watch, unless forced. */
@@ -54,8 +102,7 @@ export async function checkPrice(id: string, now = new Date(), force = false): P
     .where(and(eq(tripsPriceWatches.id, id), force ? undefined : or(isNull(tripsPriceWatches.lastTriedOn), lt(tripsPriceWatches.lastTriedOn, today))))
     .returning();
   if (!w) return "skipped";
-  const answer = await serpSearch(searchParams(w.query));
-  const quote = "error" in answer ? answer.error : readQuote(w.query, answer.body);
+  const quote = await quoteFor(w.query, w.itemId, today);
   if (typeof quote === "string") {
     await db().update(tripsPriceWatches).set({ lastError: quote }).where(eq(tripsPriceWatches.id, id));
     return "failed";
@@ -76,11 +123,11 @@ export async function checkPrice(id: string, now = new Date(), force = false): P
 }
 
 /** Called hourly with the notifications job. Spreads checks so they fit the free allowance. */
-export async function runPriceChecks(now = new Date()) {
+export async function runPriceChecks(now = new Date(), alsoUsing = 0) {
   const today = todayHere(now);
   if (!(await pricesReady())) return { status: "skipped" as const, reason: "No SerpApi key" };
   const watches = await activeWatches(today);
-  const due = watches.filter((w) => isDue(w, watches.length, today)).slice(0, PER_RUN);
+  const due = watches.filter((w) => isDue(w, watches.length + alsoUsing, today)).slice(0, PER_RUN);
   if (due.length === 0) return { status: "ok" as const, checked: 0, failed: 0 };
   const { left } = await searchesLeft();
   if (left == null) return { status: "skipped" as const, reason: "Couldn't read the search allowance" };
@@ -95,12 +142,15 @@ export async function runPriceChecks(now = new Date()) {
 }
 
 export function watchTitle(q: PriceQuery): string {
-  return q.kind === "flight" ? `${q.from.join("/")} to ${q.to.join("/")}` : q.hotel;
+  if (q.kind === "flight") return `${q.from.join("/")} to ${q.to.join("/")}`;
+  if (q.kind === "stay") return `Somewhere to stay in ${q.place}`;
+  if (q.kind === "car") return `Rental car in ${q.place}`;
+  return q.kind === "rail" ? `${q.from} to ${q.to} by train or ferry` : q.hotel;
 }
 
 export async function tripPrices(tripId: string, today: string) {
   const [watches, checks, active] = await Promise.all([
-    db().select().from(tripsPriceWatches).where(eq(tripsPriceWatches.tripId, tripId)).orderBy(asc(tripsPriceWatches.createdAt)),
+    db().select().from(tripsPriceWatches).where(and(eq(tripsPriceWatches.tripId, tripId), ne(tripsPriceWatches.status, "stopped"))).orderBy(asc(tripsPriceWatches.createdAt)),
     db()
       .select({ check: tripsPriceChecks })
       .from(tripsPriceChecks)
@@ -117,7 +167,7 @@ export async function tripPrices(tripId: string, today: string) {
       return {
         ...w,
         title: watchTitle(w.query),
-        past: w.startsOn < today,
+        past: w.startsOn < today || w.status !== "on",
         latest,
         checks: mine.length,
         lowest: mine.length ? mine.reduce((a, b) => (b.price < a.price ? b : a)) : null,
@@ -134,7 +184,7 @@ export async function listDeals(today: string) {
     .select({ watch: tripsPriceWatches, slug: tripsTrips.slug })
     .from(tripsPriceWatches)
     .innerJoin(tripsTrips, eq(tripsTrips.id, tripsPriceWatches.tripId))
-    .where(and(isNotNull(tripsPriceWatches.dealOn), gte(tripsPriceWatches.dealOn, since), gte(tripsPriceWatches.startsOn, today), eq(tripsTrips.status, "planned"), eq(tripsTrips.archived, false)));
+    .where(and(eq(tripsPriceWatches.status, "on"), isNotNull(tripsPriceWatches.dealOn), gte(tripsPriceWatches.dealOn, since), gte(tripsPriceWatches.startsOn, today), eq(tripsTrips.status, "planned"), eq(tripsTrips.archived, false)));
   return rows.map(({ watch: w, slug }) => ({
     key: `deals:${w.id}:${w.dealOn}:${w.dealPrice}`,
     line: `${watchTitle(w.query)} is $${w.dealPrice!.toLocaleString("en-US")}, ${DEAL_TEXT[w.dealReason!]}`,

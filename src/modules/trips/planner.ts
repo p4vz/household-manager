@@ -16,6 +16,7 @@ import {
   type PartyProfile,
 } from "./schema";
 import { withoutBackups } from "./card-plan";
+import { tasteNotes } from "./tastes-store";
 
 /**
  * A trip's plan once its route is chosen (see funnel.ts for how it gets
@@ -28,7 +29,7 @@ export function isStale(startedAt: Date | null, now = new Date()): boolean {
   return !startedAt || now.getTime() - startedAt.getTime() > STALE_MS;
 }
 
-function ageOn(birthdate: string, on: string): number {
+export function ageOn(birthdate: string, on: string): number {
   const [by, bm, bd] = birthdate.split("-").map(Number);
   const [y, m, d] = on.split("-").map(Number);
   return y - by - (m < bm || (m === bm && d < bd) ? 1 : 0);
@@ -85,6 +86,7 @@ export async function fillIdeas(tripId: string, slotIds: string[]): Promise<void
     openTime(tripId),
   ]);
   const party = trip.planning?.party ?? (await partyOf(null, trip.startDate));
+  const tastes = await tasteNotes(trip.planning?.travelerIds ?? null);
   const planned = [...steps.filter((s) => s.kind === "activity").map((s) => s.title), ...all.flatMap((s) => s.options.map((o) => o.title))];
   const wanted = all.filter((s) => slotIds.includes(s.id));
   const mark = (ids: string[], ideasStatus: "ready" | "failed") =>
@@ -105,6 +107,7 @@ export async function fillIdeas(tripId: string, slotIds: string[]): Promise<void
         mustDos: trip.planning?.mustDos ?? null,
         avoid: trip.planning?.avoid ?? null,
         party,
+        tastes,
       });
       const rows = here.flatMap((s, i) =>
         ideas

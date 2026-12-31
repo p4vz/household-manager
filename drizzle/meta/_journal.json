@@ -302,6 +302,13 @@
       "when": 1798690168834,
       "tag": "0042_trip_funnel",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1798729093385,
+      "tag": "0043_trip_tastes_and_fares",
+      "breakpoints": true
     }
   ]
 }

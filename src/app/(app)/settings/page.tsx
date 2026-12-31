@@ -191,7 +191,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
             <div id="trip-prices" className="scroll-mt-6 space-y-3 rounded-xl border p-6">
               <h2 className="text-lg font-semibold">Trip prices</h2>
               <p className="text-sm opacity-80">
-                Watches Google Flights and Google Hotels prices for the searches on a trip&apos;s Prices tab. Only the airports or hotel,
+                Finds flight, hotel, rental car and train prices for your trip plans and trips. Only the airports, towns or hotel,
                 dates and ages are sent. The key is stored encrypted and never shown again.
               </p>
               <AiApiKeys rows={[keyRow("serpapi")]} actions={{ save: saveApiKeyAction, test: testApiKeyAction, remove: removeApiKeyAction }} />

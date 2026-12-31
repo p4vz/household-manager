@@ -2,6 +2,7 @@ import { RouteTabs } from "@/components/ui/route-tabs";
 
 const LINKS = [
   { href: "/trips", label: "Trips" },
+  { href: "/trips/tastes", label: "Tastes" },
   { href: "/trips/points", label: "Points" },
   { href: "/trips/packing", label: "Packing lists" },
   { href: "/trips/documents", label: "Documents" },

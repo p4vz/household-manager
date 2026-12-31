@@ -24,6 +24,23 @@ import {
   SPLITS,
   TRIP_TYPES,
   addBackup,
+  addPastTrip,
+  bookFare,
+  deletePastTrip,
+  draftForAi,
+  fareDials,
+  followStep,
+  hideFare,
+  lookForFares,
+  nameMask,
+  partyOf,
+  readDraft,
+  saveTastes,
+  setTripWatching,
+  startTripDeals,
+  tasteNotes,
+  watchFares,
+  type Feedback,
   adjustRoute,
   askForRound,
   changeDials,
@@ -69,6 +86,7 @@ import {
   deleteTriviaFact,
   discoverNearby,
   fillIdeas,
+  getPlanRequest,
   generateCardsForDestination,
   generateHuntFor,
   generateQuizFor,
@@ -218,6 +236,7 @@ const Dials = z.object({
   bases: count(1, 10).nullable(),
   nonstop: z.boolean(),
   budget: money,
+  maxFare: count(1, 1_000_000).nullable(),
   pace: z.enum(PACES),
   split: z.enum(SPLITS),
   maxTravelHours: z.coerce.number().min(1).max(40).nullable(),
@@ -247,6 +266,7 @@ const readDials = (f: FormData) => {
     bases: str(f, "bases"),
     nonstop: str(f, "nonstop") === "only",
     budget: str(f, "budget"),
+    maxFare: str(f, "maxFare"),
     pace: str(f, "pace") ?? "balanced",
     split: str(f, "split") ?? "sometimes",
     maxTravelHours: str(f, "maxTravelHours"),
@@ -260,7 +280,7 @@ const plan = authedAction(
   Dials.extend({ travelerIds: z.array(id).max(12), adults: count(0, 8), childAges: z.array(count(0, 17)).max(8) }),
   async (input) => {
     const requestId = await startPlan(input);
-    after(() => runPlan(requestId));
+    after(() => Promise.all([runPlan(requestId), lookForFares(requestId)]));
     return requestId;
   },
 );
@@ -324,7 +344,7 @@ export async function deletePlanAction(f: FormData) {
 const choose = authedAction(z.object({ id, route: optionId, startDate: isoDate }), async ({ id, route, startDate }) => {
   const trip = await chooseRoute(id, route, startDate);
   const slots = await claimIdeas(trip.id);
-  after(() => fillIdeas(trip.id, slots));
+  after(() => Promise.all([fillIdeas(trip.id, slots), startTripDeals(trip.id)]));
   return trip.slug;
 });
 export async function chooseRouteAction(f: FormData) {
@@ -333,6 +353,99 @@ export async function chooseRouteAction(f: FormData) {
     slug = await choose({ id: str(f, "id"), route: str(f, "route"), startDate: str(f, "startDate") });
   });
   redirect(`/trips/${slug}/plan`);
+}
+
+// ---------- fares ----------
+
+const watching = authedAction(z.object({ id, on: z.boolean() }), (p) => watchFares(p.id, p.on));
+export async function watchFaresAction(f: FormData) {
+  await guarded(backTo(f), () => watching({ id: str(f, "id"), on: str(f, "on") === "yes" }));
+}
+const lookNow = authedAction(z.object({ id }), ({ id }) => lookForFares(id, new Date(), true));
+export async function lookForFaresAction(f: FormData) {
+  await guarded(backTo(f), () => lookNow({ id: str(f, "id") }));
+}
+const notThere = authedAction(z.object({ find: id }), ({ find }) => hideFare(find));
+export async function hideFareAction(f: FormData) {
+  await guarded(backTo(f), () => notThere({ find: str(f, "find") }));
+}
+// The fare decides the place, so ideas kept for elsewhere stay out of these routes.
+const planAround = authedAction(z.object({ find: id }), async ({ find }) => {
+  const fare = await fareDials(find);
+  if (!fare) throw new Error("That fare is gone");
+  if (!(await askForRound(fare.requestId, { kind: "routes", ideaIds: ["none"] }))) throw new Error("Claude is still working on this. Wait for it to finish");
+  await changeDials(fare.requestId, fare.dials);
+  after(() => runPlan(fare.requestId));
+});
+export async function planAroundFareAction(f: FormData) {
+  await guarded(backTo(f), () => planAround({ find: str(f, "find") }));
+}
+const boughtFare = authedAction(z.object({ find: id, paid: money, arriveOn: isoDate }), async ({ find, ...p }) => {
+  const trip = await bookFare(find, p);
+  after(() => startTripDeals(trip.id));
+  return trip.slug;
+});
+export async function bookFareAction(f: FormData) {
+  let slug = "";
+  await guarded(backTo(f), async () => {
+    slug = await boughtFare({ find: str(f, "find"), paid: str(f, "paid"), arriveOn: str(f, "arriveOn") });
+  });
+  redirect(`/trips/${slug}/prices`);
+}
+const autoWatch = authedAction(z.object({ tripId: id, on: z.boolean() }), async ({ tripId, on }) => {
+  await setTripWatching(tripId, on);
+  if (on) after(() => startTripDeals(tripId));
+});
+export async function setTripWatchingAction(f: FormData) {
+  await guarded(backTo(f), () => autoWatch({ tripId: str(f, "tripId"), on: str(f, "on") === "yes" }));
+}
+
+// ---------- tastes ----------
+
+const opinion = z.string().max(1500).nullable();
+const taste = authedAction(z.object({ who: z.union([z.literal("family"), id]), likes: opinion, dislikes: opinion }), ({ who, ...p }) => saveTastes(who, p));
+export async function saveTastesAction(f: FormData) {
+  await guarded("/trips/tastes", () => taste({ who: str(f, "who"), likes: str(f, "likes"), dislikes: str(f, "dislikes") }));
+}
+const pastTrip = authedAction(z.object({ place: z.string().min(1).max(120), whenText: text(60), travelerIds: z.array(id).max(12), liked: opinion, disliked: opinion, tripId: optId }), (p) => addPastTrip(p));
+export async function addPastTripAction(f: FormData) {
+  await guarded("/trips/tastes", () => pastTrip({ place: str(f, "place"), whenText: str(f, "whenText"), travelerIds: f.getAll("travelerIds"), liked: str(f, "liked"), disliked: str(f, "disliked"), tripId: str(f, "tripId") }));
+}
+const forgetTrip = authedAction(z.object({ id }), ({ id }) => deletePastTrip(id));
+export async function deletePastTripAction(f: FormData) {
+  await guarded("/trips/tastes", () => forgetTrip({ id: str(f, "id") }));
+}
+
+// ---------- feedback on a form that isn't sent yet ----------
+
+const Said = z.array(z.object({ from: z.enum(["family", "planner"]), text: z.string().max(3000) })).max(10);
+const tripDraft = authedAction(
+  Dials.extend({ travelerIds: z.array(id).max(12), adults: count(0, 8), childAges: z.array(count(0, 17)).max(8), planId: optId, said: Said }),
+  async ({ travelerIds, adults, childAges, planId, said, ...d }): Promise<Feedback> => {
+    const today = zonedParts(new Date(), householdTimeZone()).date;
+    const plan = planId ? await getPlanRequest(planId) : null;
+    const going = plan ? (plan.brief.travelerIds ?? []) : travelerIds;
+    const party = plan ? plan.brief.party : going.length ? await partyOf(going, today) : { travelers: [...Array<string>(adults).fill("adult"), ...childAges.map((a) => `child, age ${a}`)], glutenFree: true };
+    const [mask, tastes] = await Promise.all([nameMask(), tasteNotes(going.length ? going : null)]);
+    const safe = (s: string | null) => (s == null ? null : mask(s));
+    const brief = { ...d, idea: mask(d.idea), stays: safe(d.stays), mustDos: safe(d.mustDos), avoid: safe(d.avoid), when: { ...d.when, note: safe(d.when.note) }, party };
+    return readDraft("trip", { draft: draftForAi(brief), tastes, said: said.map((s) => ({ ...s, text: mask(s.text) })), today });
+  },
+);
+const tasteDraft = authedAction(z.object({ who: z.union([z.literal("family"), id]), likes: opinion, dislikes: opinion, said: Said }), async ({ who, said, ...d }): Promise<Feedback> => {
+  const [mask, tastes, party] = await Promise.all([nameMask(), tasteNotes(null), who === "family" ? null : partyOf([who], zonedParts(new Date(), householdTimeZone()).date)]);
+  return readDraft("tastes", { draft: { likes: mask(d.likes ?? ""), dislikes: mask(d.dislikes ?? "") }, who: party?.travelers[0] ?? "family", tastes, said: said.map((s) => ({ ...s, text: mask(s.text) })), today: zonedParts(new Date(), householdTimeZone()).date });
+});
+/** Answers instead of redirecting, so nothing typed is lost. Saves nothing. */
+export async function feedbackAction(f: FormData): Promise<Feedback | { error: string }> {
+  try {
+    const said: unknown = JSON.parse(str(f, "said") ?? "[]");
+    if (str(f, "feedbackAbout") === "tastes") return await tasteDraft({ who: str(f, "who"), likes: str(f, "likes"), dislikes: str(f, "dislikes"), said });
+    return await tripDraft({ ...readDials(f), idea: str(f, "idea") ?? "", travelerIds: f.getAll("travelerIds"), adults: str(f, "adults") ?? 0, childAges: lines(str(f, "childAges")), planId: str(f, "id"), said });
+  } catch (err) {
+    console.error(`[trips] feedback failed: ${err instanceof Error ? err.message : err}`);
+    return { error: err instanceof z.ZodError ? "One of the boxes has something in it that doesn't fit. Check the numbers and dates." : "No answer came back. Try again, or check the AI connection in Settings." };
+  }
 }
 
 const lookForStays = authedAction(z.object({ id }), ({ id }) => findStays(id));
@@ -418,7 +531,10 @@ export async function deletePointsGoalAction(f: FormData) {
 // ---------- booking ----------
 
 const details = { provider: text(120), confirmation: text(100), cost: money };
-const booked = authedAction(z.object({ id, ...details, freeCancelUntil: optDate, paidWithAccountId: optId }), ({ id, ...p }) => markBooked(id, p));
+const booked = authedAction(z.object({ id, ...details, freeCancelUntil: optDate, paidWithAccountId: optId }), async ({ id, ...p }) => {
+  await markBooked(id, p);
+  after(() => followStep(id));
+});
 const readDetails = (f: FormData) => ({ id: str(f, "id"), provider: str(f, "provider"), confirmation: str(f, "confirmation"), cost: wholeDollars(f, "cost"), freeCancelUntil: str(f, "freeCancelUntil") });
 export async function markBookedAction(f: FormData) {
   await guarded(backTo(f), () => booked({ ...readDetails(f), paidWithAccountId: str(f, "paidWithAccountId") }));
@@ -569,7 +685,10 @@ const booking = authedAction(
     paidWithAccountId: optId,
     chargeDate: optDate,
   }),
-  ({ id, ...p }, user) => updateBooking(id, p, user.owner),
+  async ({ id, ...p }, user) => {
+    await updateBooking(id, p, user.owner);
+    after(() => followStep(id));
+  },
 );
 export async function updateBookingAction(f: FormData) {
   await guarded(backTo(f), () =>

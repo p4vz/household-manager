@@ -45,9 +45,26 @@ export async function runStructured<S extends z.ZodType, P>(opts: {
   schema: S;
   /** For long answers. The subscription call gives up after 3 minutes otherwise. */
   timeoutMs?: number;
+  /** Small, frequent jobs: use Gemini when its key is saved, else the chosen provider. */
+  prefer?: "gemini";
 }): Promise<z.infer<S>> {
   const settings = await getAiSettings();
   const prompt = `${opts.task}\n\nDATA (JSON):\n${JSON.stringify(opts.payload)}`;
+  if (opts.prefer === "gemini" && settings.provider !== "gemini" && (await getApiKey("gemini"))) {
+    try {
+      const quick = await generateText({
+        model: await languageModel({ ...settings, provider: "gemini" }, opts.tier),
+        system: opts.system,
+        prompt,
+        output: Output.object({ schema: opts.schema }),
+        maxRetries: 1,
+        abortSignal: AbortSignal.timeout(45_000),
+      });
+      return quick.output as z.infer<S>;
+    } catch (err) {
+      console.warn(`[ai] Gemini failed (${err instanceof Error ? err.message : "unknown"}); using the main provider instead`);
+    }
+  }
   const sub = await viaSubscription(settings, (token) =>
     runClaudeCodeStructured({
       token,

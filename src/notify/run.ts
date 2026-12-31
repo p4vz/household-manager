@@ -3,7 +3,7 @@ import { alreadySent, getPrefs, hasDevices, markSent, pruneSent, sendToMember, t
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { houseQuestions, largePurchases, largeThreshold } from "@/modules/finance/api";
 import { listReturnSuggestions, listReturns } from "@/modules/family/api";
-import { listDeals, listTripReminders } from "@/modules/trips/api";
+import { listDeals, listFareDeals, listTripReminders } from "@/modules/trips/api";
 import { listDueTasks, listProjects } from "@/modules/maintenance/api";
 import { addDays, dueCandidate, groupMessages, inSendingHours, LEAD_DAYS, type Candidate } from "./plan";
 
@@ -34,6 +34,7 @@ async function sharedCandidates(today: string): Promise<Candidate[]> {
     const c = dueCandidate("returns", { id: r.id, title: `${r.itemName} (${r.store})`, due: r.returnDeadline }, today, "/family");
     if (c) out.push(c);
   }
+  for (const d of await listFareDeals(today)) out.push({ type: "deals", ...d });
   for (const d of await listDeals(today)) out.push({ type: "deals", ...d });
   for (const r of await listTripReminders(today)) out.push({ type: "trips", ...r });
   return out;

@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatMoney } from "@/lib/utils";
-import { listPlanRequests, listTrips, outstandingBookings } from "@/modules/trips/api";
+import { bestFares, listPlanRequests, listTrips, outstandingBookings } from "@/modules/trips/api";
 import { ErrorBanner, Field, inputCls } from "@/modules/trips/ui/form";
 import { BOOKING_LABELS, ITINERARY_ICONS, bookingVariant, daysUntil, formatDateRange } from "@/modules/trips/ui/format";
 import { createTripAction } from "./actions";
@@ -11,6 +11,7 @@ import { createTripAction } from "./actions";
 export default async function TripsPage({ searchParams }: PageProps<"/trips">) {
   const { error } = await searchParams;
   const [trips, outstanding, plans] = await Promise.all([listTrips(), outstandingBookings(), listPlanRequests()]);
+  const fares = await bestFares(plans.map((p) => p.id), new Date().toISOString().slice(0, 10));
   const left = (xs: { mark: string | null }[]) => xs.filter((x) => x.mark !== "drop").length;
   const upcoming = trips.filter((t) => t.status === "planned");
 
@@ -29,6 +30,7 @@ export default async function TripsPage({ searchParams }: PageProps<"/trips">) {
               <Link className="underline" href={`/trips/plan/${p.id}`}>{p.brief.idea.slice(0, 80)}</Link>{" "}
               <span className="text-muted-foreground">
                 {p.status === "ready" ? `${p.stage === "ideas" ? `${left(p.ideas)} ideas` : `${left(p.routes)} routes`} to narrow down` : p.status === "working" ? "being planned" : "needs another try"}
+                {fares.has(p.id) ? `, flights to ${fares.get(p.id)!.place} for $${fares.get(p.id)!.price.toLocaleString("en-US")}` : ""}
               </span>
             </li>
           ))}
