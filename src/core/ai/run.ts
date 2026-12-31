@@ -1,8 +1,10 @@
 import "server-only";
-import { generateText, isStepCount, Output } from "ai";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { APICallError, generateText, isStepCount, Output } from "ai";
 import { z } from "zod";
 import { runClaudeCodeStructured } from "./claude-code";
 import { getApiKey } from "./keys";
+import { outboundFetch } from "@/core/net/outbound";
 import { languageModel, webSearchTools } from "./provider";
 import type { Sanitized } from "./sanitize";
 import type { AiSettings, AiTier } from "./settings";
@@ -32,6 +34,47 @@ async function viaSubscription<T>(
   }
 }
 
+/** Google's Flash models have spells of not answering at all; the small one often still does. */
+const GEMINI_SPARE = "gemini-flash-lite-latest";
+const geminiOrder = (settings: AiSettings, tier: AiTier) => [...new Set([settings.models.gemini[tier], GEMINI_SPARE])];
+/** Models that just failed, and until when to leave them alone. */
+const resting = new Map<string, number>();
+
+/** One small Gemini job. No retries: another model or provider is quicker than waiting. */
+async function quickGemini<S extends z.ZodType>(o: { model: string; apiKey: string; system: string; prompt: string; schema: S; ms: number }): Promise<z.infer<S>> {
+  const r = await generateText({
+    model: createGoogleGenerativeAI({ apiKey: o.apiKey, fetch: outboundFetch })(o.model),
+    system: o.system,
+    prompt: o.prompt,
+    output: Output.object({ schema: o.schema }),
+    // Small jobs; thinking longer only makes people wait.
+    reasoning: "low",
+    maxRetries: 0,
+    abortSignal: AbortSignal.timeout(o.ms),
+  });
+  return r.output as z.infer<S>;
+}
+
+/** Why a call failed, without the provider's text, which can repeat the request. */
+const failure = (err: unknown) => (APICallError.isInstance(err) && err.statusCode ? `HTTP ${err.statusCode}` : err instanceof Error && /abort|timeout/i.test(`${err.name} ${err.message}`) ? "no answer in time" : err instanceof Error ? err.name : "unknown");
+
+/** Whether each Gemini model the app uses really answers, with how long it took. Sends no household data. */
+export async function tryGemini(apiKey: string): Promise<{ model: string; seconds: number; problem: string | null }[]> {
+  const settings = await getAiSettings();
+  return Promise.all(
+    geminiOrder(settings, "fast").map(async (model) => {
+      const started = Date.now();
+      const seconds = () => Math.round((Date.now() - started) / 100) / 10;
+      try {
+        await quickGemini({ model, apiKey, system: "Answer in JSON.", prompt: "Name one color of the rainbow.", schema: z.object({ color: z.string() }), ms: 20_000 });
+        return { model, seconds: seconds(), problem: null };
+      } catch (err) {
+        return { model, seconds: seconds(), problem: failure(err) };
+      }
+    }),
+  );
+}
+
 /**
  * The one entry point for AI calls. Both providers receive the identical
  * system prompt and the identical sanitized JSON payload, and must return
@@ -47,27 +90,20 @@ export async function runStructured<S extends z.ZodType, P>(opts: {
   timeoutMs?: number;
   /** Small, frequent jobs: use Gemini when its key is saved, else the chosen provider. */
   prefer?: "gemini";
-  /** How long Gemini gets before the chosen provider answers instead. Short when someone is waiting. */
-  quickMs?: number;
 }): Promise<z.infer<S>> {
   const settings = await getAiSettings();
   const prompt = `${opts.task}\n\nDATA (JSON):\n${JSON.stringify(opts.payload)}`;
-  if (opts.prefer === "gemini" && settings.provider !== "gemini" && (await getApiKey("gemini"))) {
-    const started = Date.now();
-    try {
-      const quick = await generateText({
-        model: await languageModel({ ...settings, provider: "gemini" }, opts.tier),
-        system: opts.system,
-        prompt,
-        output: Output.object({ schema: opts.schema }),
-        // These are small jobs; thinking longer only makes people wait.
-        reasoning: "low",
-        maxRetries: 1,
-        abortSignal: AbortSignal.timeout(opts.quickMs ?? 45_000),
-      });
-      return quick.output as z.infer<S>;
-    } catch (err) {
-      console.warn(`[ai] Gemini failed after ${Math.round((Date.now() - started) / 1000)} s (${err instanceof Error ? err.message : "unknown"}); using the main provider instead`);
+  const geminiKey = opts.prefer === "gemini" && settings.provider !== "gemini" ? await getApiKey("gemini") : null;
+  if (geminiKey) {
+    for (const model of geminiOrder(settings, opts.tier)) {
+      if ((resting.get(model) ?? 0) > Date.now()) continue;
+      const started = Date.now();
+      try {
+        return await quickGemini({ model, apiKey: geminiKey, system: opts.system, prompt, schema: opts.schema, ms: 15_000 });
+      } catch (err) {
+        resting.set(model, Date.now() + 15 * 60_000);
+        console.warn(`[ai] ${model} failed after ${Math.round((Date.now() - started) / 1000)} s (${failure(err)}); trying the next one`);
+      }
     }
   }
   const sub = await viaSubscription(settings, (token) =>

@@ -5,7 +5,7 @@ import { serpSearch } from "@/core/net/serpapi";
 import { addDays, householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { judgeFares, readWish } from "./ai-plan";
 import { archiveTrip, cancelTrip, createTripWithStops, publishTrip } from "./api";
-import { ANYWHERE, FARE_TEXT, byWorth, dealsParams, exploreParams, exploresFor, fareReason, flightsPage, keptTargets, nightsAway, pairsFor, readDeals, readExplore, roundCost, wishKey, type Fare, type FareTarget } from "./fares";
+import { ANYWHERE, FARE_TEXT, byWorth, dealsParams, fareReason, flightsPage, keptTargets, nightsAway, pairsFor, readDeals, regionTargets, roundCost, wishKey, type Fare, type FareTarget } from "./fares";
 import { getPlanRequest } from "./funnel";
 import { noonOn, type PlanBrief } from "./planning";
 import { isNewDeal } from "./prices";
@@ -48,7 +48,9 @@ export async function hideFare(findId: string) {
 
 const planTargets = (r: Request, s: Search): FareTarget[] => {
   const kept = keptTargets(r.ideas, r.routes);
-  return kept.length ? kept : s.scope.targets;
+  if (kept.length) return kept;
+  if (s.scope.targets.length) return s.scope.targets;
+  return s.scope.gateways?.length ? regionTargets(r.ideas, s.scope.gateways) : [];
 };
 
 /** Plans whose fares are being watched, longest unlooked first, with what a look may cost. */
@@ -58,7 +60,7 @@ export async function watchedPlans(): Promise<{ id: string; lastTriedOn: string 
   for (const { id } of rows) {
     const [s, r] = [await searchFor(id), await getPlanRequest(id)];
     // Driving there needs no fares.
-    if (r && s.on && r.brief.distance !== "drive") all.push({ id, lastTriedOn: s.lastTriedOn, cost: roundCost(planTargets(r, s).length, s.scope.region) });
+    if (r && s.on && r.brief.distance !== "drive") all.push({ id, lastTriedOn: s.lastTriedOn, cost: roundCost(planTargets(r, s).length) });
   }
   return all.sort((a, b) => (a.lastTriedOn ?? "").localeCompare(b.lastTriedOn ?? ""));
 }
@@ -135,23 +137,10 @@ async function look(request: Request, s: Search, today: string): Promise<string 
     const pairs = pairsFor(home, targets, s.round - 1);
     found = (await Promise.all(pairs.map((p) => calendar(p, true)))).flat();
     if (!found.length && !b.nonstop) found = await calendar(pairs[0], false);
-  } else if (scope.region) {
-    const { region } = scope;
-    const answers = await Promise.all(
-      exploresFor(home, windows, nights, s.round - 1).map(async (x): Promise<Fare[]> => {
-        const a = await serpSearch(exploreParams(b, region, x, party));
-        if ("error" in a) {
-          problem = a.error;
-          return [];
-        }
-        return readExplore(a.body, b, scope, x);
-      }),
-    );
-    found = answers.flat();
   } else {
     const a = await serpSearch(dealsParams(b, home, windows, party));
     if ("error" in a) problem = a.error;
-    else found = readDeals(a.body, b, scope, windows);
+    else found = readDeals(a.body, b, windows);
   }
 
   const old = await db().select().from(finds).where(eq(finds.requestId, s.requestId));
@@ -222,7 +211,7 @@ export async function planFares(request: Request, today: string) {
   const list = relevant.sort((a, b) => byWorth(a, b));
   return {
     on: s.on,
-    looking: targets.length ? `Flights to ${targets.map((t) => t.name).join(" or ")}` : s.scope.note || "Deals from your airports to anywhere that suits you",
+    looking: targets.length && !(s.scope.gateways?.length && s.scope.note && !keptTargets(request.ideas, request.routes).length) ? `Flights to ${targets.map((t) => t.name).join(" or ")}` : s.scope.note || "Deals from your airports to anywhere that suits you",
     lastTriedOn: s.lastTriedOn,
     error: s.lastError,
     finds: [...list.filter((f) => f.confirmed), ...list.filter((f) => !f.confirmed)].slice(0, 8),
