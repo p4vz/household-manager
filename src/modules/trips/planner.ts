@@ -1,33 +1,29 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/core/db/client";
-import { addDays, householdTimeZone } from "@/core/time/zoned";
-import { suggestOpenTime, proposeRoutes, researchTrip } from "./ai-plan";
-import { archiveTrip, cancelTrip, createTripWithStops, getTrip, listItinerary, listTravelers, publishTrip } from "./api";
-import { bookingOrder, checkRoutes, fitsWindow, latestStart, noonOn, planIssues, routeSlots, routeSteps, routeStops, type PlanBrief } from "./planning";
+import { suggestOpenTime } from "./ai-plan";
+import { getTrip, listItinerary, listTravelers, publishTrip } from "./api";
+import { bookingOrder, nextDecision, planIssues } from "./planning";
 import {
   tripsDestinations,
   tripsItineraryItems,
   tripsOpenSlots,
-  tripsPlanRequests,
   tripsSlotOptions,
   tripsTravelers,
   tripsTrips,
   type DayPart,
   type Firmness,
   type PartyProfile,
-  type TripPlanning,
 } from "./schema";
 import { withoutBackups } from "./card-plan";
 
 /**
- * Planning a trip: a request becomes up to three routes, the chosen route
- * becomes a trip with key points, and the time around them stays open with
- * options to pick from.
+ * A trip's plan once its route is chosen (see funnel.ts for how it gets
+ * there): key points, and open time around them with options to pick from.
  */
 
 /** An attempt older than this was cut off (a restart, a hung call) and can be tried again. */
-const STALE_MS = 12 * 60_000;
+const STALE_MS = 16 * 60_000;
 export function isStale(startedAt: Date | null, now = new Date()): boolean {
   return !startedAt || now.getTime() - startedAt.getTime() > STALE_MS;
 }
@@ -39,153 +35,13 @@ function ageOn(birthdate: string, on: string): number {
 }
 
 /** Travellers as "adult" and "child, age 7". No names leave this function. */
-async function partyOf(travelerIds: string[] | null, on: string): Promise<PartyProfile> {
+export async function partyOf(travelerIds: string[] | null, on: string): Promise<PartyProfile> {
   const all = await listTravelers();
   const going = travelerIds ? all.filter((t) => travelerIds.includes(t.id)) : all;
   return {
     travelers: going.map((t) => (t.kind === "adult" ? "adult" : t.birthdate ? `child, age ${ageOn(t.birthdate, on)}` : "child")),
     glutenFree: going.some((t) => t.celiac || t.glutenFree),
   };
-}
-
-// ---------------------------------------------------------------------------
-// Requests and routes
-// ---------------------------------------------------------------------------
-
-export type PlanInput = Omit<PlanBrief, "party"> & {
-  /** Who is going, from the travellers list. */
-  travelerIds: string[];
-  /** Used only while the travellers list is empty. */
-  adults: number;
-  childAges: number[];
-};
-
-export async function startPlan({ travelerIds, adults, childAges, ...input }: PlanInput): Promise<string> {
-  if (!fitsWindow(input)) throw new Error("The dates are closer together than the number of nights");
-  // Nobody on file means nobody's diet is on file either, so assume the coeliac diet applies.
-  const party: PartyProfile = travelerIds.length
-    ? await partyOf(travelerIds, input.earliest)
-    : { travelers: [...Array<string>(adults).fill("adult"), ...childAges.map((a) => `child, age ${a}`)], glutenFree: true };
-  if (party.travelers.length === 0) throw new Error("Choose who is going");
-  const [row] = await db().insert(tripsPlanRequests).values({ brief: { ...input, party }, startedAt: new Date() }).returning({ id: tripsPlanRequests.id });
-  return row.id;
-}
-
-/** Does the slow part. Run after the response is sent; the page checks back for the result. */
-export async function runPlan(id: string): Promise<void> {
-  const request = await getPlanRequest(id);
-  if (!request || request.status !== "working") return;
-  const save = (set: Partial<typeof tripsPlanRequests.$inferInsert>) =>
-    db()
-      .update(tripsPlanRequests)
-      .set(set)
-      .where(and(eq(tripsPlanRequests.id, id), eq(tripsPlanRequests.status, "working"), eq(tripsPlanRequests.startedAt, request.startedAt)));
-  // A second look that fails keeps the routes already there.
-  const fail = (error: string) => save({ status: request.routes.length ? "ready" : "failed", error });
-  try {
-    const { facts, sources } = await researchTrip(request.brief);
-    const answer = await proposeRoutes(request.brief, facts);
-    const routes = checkRoutes(answer.routes, request.brief.nights);
-    if (routes.length === 0) await fail("No route came back that fits those dates. Try again, or change the request.");
-    else await save({ status: "ready", routes, sources, error: null });
-  } catch (err) {
-    console.error(`[trips] planning failed: ${err instanceof Error ? err.message : err}`);
-    await fail("Claude couldn't finish planning. Try again in a minute, or check the AI connection in Settings.");
-  }
-}
-
-export async function getPlanRequest(id: string) {
-  const [row] = await db().select().from(tripsPlanRequests).where(eq(tripsPlanRequests.id, id));
-  return row ?? null;
-}
-
-/** Requests not turned into a trip yet, newest first. */
-export async function listPlanRequests() {
-  return db().select().from(tripsPlanRequests).where(ne(tripsPlanRequests.status, "used")).orderBy(desc(tripsPlanRequests.createdAt)).limit(5);
-}
-
-export async function retryPlan(id: string): Promise<boolean> {
-  const request = await getPlanRequest(id);
-  if (!request) throw new Error("Request not found");
-  if (request.status === "used" || (request.status === "working" && !isStale(request.startedAt))) return false;
-  await db().update(tripsPlanRequests).set({ status: "working", startedAt: new Date(), error: null }).where(eq(tripsPlanRequests.id, id));
-  return true;
-}
-
-export async function deletePlan(id: string) {
-  await db().delete(tripsPlanRequests).where(eq(tripsPlanRequests.id, id));
-}
-
-/** Turns one proposed route into a trip: places, key points, stays and open time. */
-export async function chooseRoute(requestId: string, index: number, startDate: string): Promise<{ id: string; slug: string }> {
-  const request = await getPlanRequest(requestId);
-  const route = request?.routes[index];
-  if (!request || !route) throw new Error("Route not found");
-  const { brief } = request;
-  if (startDate < brief.earliest || startDate > latestStart(brief)) throw new Error("Pick a leaving date inside the dates you gave");
-  // Claim it first, so a double tap makes one trip.
-  const claimed = await db()
-    .update(tripsPlanRequests)
-    .set({ status: "used" })
-    .where(and(eq(tripsPlanRequests.id, requestId), eq(tripsPlanRequests.status, "ready")))
-    .returning({ id: tripsPlanRequests.id });
-  if (!claimed.length) throw new Error("This plan was already used");
-
-  let made: string | null = null;
-  try {
-    const stops = routeStops(route, startDate);
-    const planning: TripPlanning = { pace: brief.pace, split: brief.split, mustDos: brief.mustDos, avoid: brief.avoid, party: brief.party };
-    const trip = await createTripWithStops({
-      name: route.title.slice(0, 120),
-      startDate,
-      endDate: addDays(startDate, brief.nights),
-      budget: brief.budget,
-      notes: route.summary,
-      planning,
-      stops,
-    });
-    made = trip.id;
-    const zone = (i: number | null) => (i == null ? null : (trip.stops[i]?.timezone ?? null));
-    const steps = routeSteps(route, startDate);
-    const slots = routeSlots(route, startDate, brief.pace);
-    await db().transaction(async (tx) => {
-      await tx.insert(tripsItineraryItems).values(
-        steps.map((s, i) => {
-          // Journeys: leg i arrives at stop i. It starts from home, or from the stop before.
-          const from = s.stop != null ? zone(s.stop) : i === 0 ? householdTimeZone() : zone(i - 1);
-          const to = s.stop != null ? zone(s.stop) : i < stops.length ? zone(i) : householdTimeZone();
-          return {
-            tripId: trip.id,
-            destinationId: s.stop == null ? null : trip.stops[s.stop].id,
-            kind: s.kind,
-            title: s.title.slice(0, 200),
-            startsAt: noonOn(s.startOn, from),
-            endsAt: s.endOn ? noonOn(s.endOn, to) : null,
-            timezone: from,
-            endTimezone: s.endOn ? to : null,
-            allDay: true,
-            firmness: s.firmness,
-            bookingStatus: s.bookingStatus,
-            cost: s.cost,
-            notes: s.notes || null,
-          };
-        }),
-      );
-      if (slots.length) {
-        await tx.insert(tripsOpenSlots).values(slots.map((s) => ({ tripId: trip.id, destinationId: trip.stops[s.stop].id, onDate: s.date, part: s.part })));
-      }
-      await tx.update(tripsPlanRequests).set({ tripId: trip.id }).where(eq(tripsPlanRequests.id, requestId));
-    });
-    await publishTrip(trip.id);
-    return { id: trip.id, slug: trip.slug };
-  } catch (err) {
-    if (made) {
-      await cancelTrip(made);
-      await archiveTrip(made);
-    }
-    await db().update(tripsPlanRequests).set({ status: "ready" }).where(eq(tripsPlanRequests.id, requestId));
-    throw err;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -355,6 +211,7 @@ export async function tripPlan(slug: string, today: string) {
   const [steps, slots, travelers] = await Promise.all([listItinerary(trip.id), openTime(trip.id), listTravelers()]);
   // Backups are not part of the plan until they replace what they stand in for.
   const main = withoutBackups(steps);
+  const order = bookingOrder(steps, today);
   return {
     trip,
     steps: main.filter((s) => s.bookingStatus !== "cancelled" && s.kind !== "note"),
@@ -362,6 +219,7 @@ export async function tripPlan(slug: string, today: string) {
     slots,
     travelers,
     issues: planIssues({ startDate: trip.startDate, endDate: trip.endDate, pace: trip.planning?.pace ?? null, steps: main, places: trip.destinations, slots, travelers }),
-    order: bookingOrder(steps, today),
+    order,
+    decision: nextDecision(main, order),
   };
 }

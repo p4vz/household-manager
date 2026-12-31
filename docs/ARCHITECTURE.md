@@ -92,18 +92,34 @@ These are enforced by `tests/boundaries.test.ts`, which runs in CI.
 
 `modules/trips/planner.ts` (database) and `planning.ts` (pure rules).
 
-1. A request (`trips_plan_requests`) is answered in the background: a web
-   lookup for current facts, then up to three routes. `checkRoutes()` drops
-   any route whose nights or journeys don't add up.
+1. A request (`trips_plan_requests`) narrows down as a funnel, in
+   `funnel.ts`: about six ideas, routes for the ones they keep, then one
+   route. Every dial is optional (`when.ts` turns any mix of months, dates
+   and lengths into leaving windows). Each round is a background job: a web
+   lookup for current facts, then ideas or routes. New rounds are added to
+   what is there. Both members mark options and share a chat
+   (`trips_plan_messages`); its answers can mark options, turn dials and
+   start a round.
+   - Nothing Claude says is trusted by default. `vetItems()` looks up every
+     place, sight, activity and train of a route in a separate call. A link
+     or price counts only with a page the search returned (`knownUrl()`),
+     and things that don't exist are taken out.
+   - A price is checked (Google, exact dates), seen (on a linked page) or a
+     guess, and `routeCosts()` labels each line. `quotes-store.ts` finds the
+     cheapest leaving date, nonstop first, then confirms the fare is the
+     total for everyone by comparing it with a one-adult search. Routes are
+     priced unasked only while 120 free searches are left.
 2. Choosing a route creates the trip: journeys, stays and key points become
    itinerary steps with a firmness (fixed, flexible, optional). The time left
    over becomes open slots (`trips_open_slots`) with options to pick from,
    for everyone or for two groups.
 3. The Plan tab recomputes `planIssues()` and `bookingOrder()` on each view,
    so moving a step shows what it breaks. Nothing is moved automatically.
+   `nextDecision()` names the one thing to settle next. For a stay without a
+   hotel, the Book tab offers up to five with prices (`trips_stay_options`).
 
 Background work runs in `after()`. An attempt that a restart cut off is
-treated as stale after 12 minutes and can be retried.
+treated as stale after 16 minutes and can be retried.
 
 ### Points
 

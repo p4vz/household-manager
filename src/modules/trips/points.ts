@@ -7,6 +7,9 @@
 export const PROGRAMS = {
   chase: { label: "Chase Ultimate Rewards", kind: "bank", currency: /ultimate rewards/i, url: null, how: null },
   citi: { label: "Citi ThankYou", kind: "bank", currency: /thank ?you/i, url: null, how: null },
+  amex: { label: "Amex Membership Rewards", kind: "bank", currency: /membership rewards/i, url: null, how: null },
+  capital_one: { label: "Capital One miles", kind: "bank", currency: /capital one/i, url: null, how: null },
+  wells_fargo: { label: "Wells Fargo Rewards", kind: "bank", currency: /wells fargo/i, url: null, how: null },
   aadvantage: { label: "American AAdvantage", kind: "airline", currency: /aadvantage/i, url: "https://www.aa.com/en-us/miles-finder-map", how: "The map shows where your miles reach. For exact dates, search flights on aa.com with miles." },
   skymiles: { label: "Delta SkyMiles", kind: "airline", currency: /skymiles/i, url: "https://www.delta.com", how: "Search flights and choose to shop with miles." },
   united: { label: "United MileagePlus", kind: "airline", currency: /mileageplus/i, url: "https://www.united.com", how: "Search flights and choose to book with miles." },
@@ -24,11 +27,15 @@ export const PROGRAM_IDS = Object.keys(PROGRAMS) as [ProgramId, ...ProgramId[]];
 /**
  * Bank points that turn into a program's points one for one. Checked
  * 2026-12-31. Chase needs a Sapphire Reserve for Hyatt at this rate; Citi
- * needs a Strata Premier, Strata Elite or Prestige.
+ * needs a Strata Premier, Strata Elite or Prestige; Wells Fargo needs an
+ * Autograph Journey. Amex to Hilton is one to two, so it counts low here.
  */
 const TRANSFERS: Partial<Record<ProgramId, readonly ProgramId[]>> = {
   chase: ["united", "aeroplan", "flying_blue", "hyatt", "marriott", "ihg"],
-  citi: ["aadvantage"],
+  citi: ["aadvantage", "flying_blue"],
+  amex: ["skymiles", "aeroplan", "flying_blue", "marriott", "hilton"],
+  capital_one: ["aeroplan", "flying_blue"],
+  wells_fargo: ["flying_blue"],
 };
 
 /** What to check before counting on bank points, per program. */
@@ -44,6 +51,37 @@ export function sourcesFor(program: ProgramId): ProgramId[] {
 
 export function programOfCurrency(currency: string | null): ProgramId | null {
   return currency ? (PROGRAM_IDS.find((p) => PROGRAMS[p].currency.test(currency)) ?? null) : null;
+}
+
+const CARD_NAMES: [RegExp, ProgramId][] = [
+  [/aadvantage/i, "aadvantage"],
+  [/skymiles|delta/i, "skymiles"],
+  [/united|mileageplus/i, "united"],
+  [/aeroplan/i, "aeroplan"],
+  [/hyatt/i, "hyatt"],
+  [/marriott|bonvoy/i, "marriott"],
+  [/\bihg\b/i, "ihg"],
+  [/hilton/i, "hilton"],
+  [/sapphire|freedom|\bink\b/i, "chase"],
+  [/strata|citi.*(premier|prestige)|thank ?you/i, "citi"],
+  [/amex.*(gold|platinum|green|everyday)|membership rewards/i, "amex"],
+  [/venture|capital one.*spark miles/i, "capital_one"],
+  [/autograph/i, "wells_fargo"],
+];
+
+/** The points a card earns: from its catalog entry, else from its name. Null for cash back. */
+export function programOfCard(card: { name: string; currency: string | null }): ProgramId | null {
+  return programOfCurrency(card.currency) ?? (card.currency ? null : (CARD_NAMES.find(([p]) => p.test(card.name))?.[1] ?? null));
+}
+
+export type HeldProgram = { program: ProgramId; cards: string[] };
+
+/** Which points the household's cards earn, with the cards behind each. */
+export function programsHeld(cards: { name: string; currency: string | null }[], balances: { program: ProgramId; balance: number }[] = []): HeldProgram[] {
+  return PROGRAM_IDS.flatMap((program) => {
+    const mine = [...new Set(cards.filter((c) => programOfCard(c) === program).map((c) => c.name))];
+    return mine.length || balances.some((b) => b.program === program && b.balance > 0) ? [{ program, cards: mine }] : [];
+  });
 }
 
 export type PointsBalance = { program: ProgramId; holder: "user1" | "user2"; balance: number; asOf: string };

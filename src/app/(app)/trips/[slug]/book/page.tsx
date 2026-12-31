@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { SubmitButton } from "@/components/submit-button";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,11 +8,12 @@ import { requireUserOrRedirect } from "@/core/auth/guard";
 import { householdTimeZone, zonedParts } from "@/core/time/zoned";
 import { formatMoney } from "@/lib/utils";
 import { viewerFromLabel } from "@/modules/finance/api";
-import { bookingLinks, partyFor, tripCardPlan, tripPlan } from "@/modules/trips/api";
+import { bookingLinks, partyFor, pricesReady, stayOptions, tripCardPlan, tripPlan } from "@/modules/trips/api";
 import { BookingForm } from "@/modules/trips/ui/booking-form";
 import { ErrorBanner } from "@/modules/trips/ui/form";
 import { ITINERARY_ICONS, formatDay, localDay } from "@/modules/trips/ui/format";
-import { addBackupAction, markBookedAction, markCancelledAction, useBackupAction as backupAction } from "../../actions";
+import { NextDecision } from "@/modules/trips/ui/next-decision";
+import { addBackupAction, findStaysAction, markBookedAction, pickStayAction, markCancelledAction, useBackupAction as backupAction } from "../../actions";
 
 type Step = NonNullable<Awaited<ReturnType<typeof tripPlan>>>["steps"][number];
 
@@ -21,8 +23,8 @@ export default async function BookPage({ params, searchParams }: PageProps<"/tri
   const today = zonedParts(new Date(), householdTimeZone()).date;
   const [plan, user] = await Promise.all([tripPlan(slug, today), requireUserOrRedirect()]);
   if (!plan) notFound();
-  const { trip, steps, backups, order } = plan;
-  const [cardPlan, party] = await Promise.all([tripCardPlan(viewerFromLabel(user.owner), trip.id), partyFor(trip.startDate)]);
+  const { trip, steps, backups, order, decision } = plan;
+  const [cardPlan, party, found, canPrice] = await Promise.all([tripCardPlan(viewerFromLabel(user.owner), trip.id), partyFor(trip.startDate), stayOptions(trip.id), pricesReady()]);
   const back = `/trips/${slug}/book`;
   const place = new Map(trip.destinations.map((d) => [d.id, d.name]));
   const card = new Map(cardPlan.steps.map((s) => [s.id, s.plan]));
@@ -48,15 +50,17 @@ export default async function BookPage({ params, searchParams }: PageProps<"/tri
         You book and pay on each supplier&apos;s own site. Check the dates, the names and the cancellation terms there before you pay, then record it here.
       </p>
 
+      <NextDecision decision={decision} slug={slug} />
       <h2 className="font-semibold">To book, in order</h2>
       {open.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing is waiting to be booked. Mark a step &quot;Needs booking&quot; on the <Link className="underline" href={`/trips/${slug}/itinerary`}>Itinerary</Link> tab to see it here.</p>
       ) : null}
       {open.map((s) => {
         const best = card.get(s.id);
+        const stays = found.get(s.id);
         const notYet = s.bookingOpensOn != null && s.bookingOpensOn > today;
         return (
-          <Card key={s.id}>
+          <Card key={s.id} id={`book-${s.id}`} className={s.id === decision.next?.id ? "scroll-mt-20 border-primary" : "scroll-mt-20"}>
             <CardHeader>
               <CardTitle>{ITINERARY_ICONS[s.kind]} {s.title}</CardTitle>
               <CardDescription>{dates(s)}{s.cost != null ? `, about ${formatMoney(s.cost)}` : ""}</CardDescription>
@@ -65,6 +69,39 @@ export default async function BookPage({ params, searchParams }: PageProps<"/tri
               {notYet ? <p>Booking opens {formatDay(s.bookingOpensOn!)}. You&apos;ll get a phone reminder that day.</p> : null}
               {best ? <p>Pay with <strong>{best.recommended.card}</strong>{best.reason === "bonus" ? ", which helps finish its sign-up bonus" : ""}.</p> : null}
               {s.kind === "lodging" ? <p className="text-muted-foreground">Choose a free cancellation rate if the difference is small, so you can change your mind or rebook when the price drops.</p> : null}
+              {stays?.options.length ? (
+                <div className="space-y-2">
+                  <h3 className="font-medium">Pick one of these</h3>
+                  <ul className="divide-y rounded-md border">
+                    {stays.options.map((o) => (
+                      <li key={o.name} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                        <div>
+                          <a className="font-medium underline" href={o.url} target="_blank" rel="noreferrer noopener">{o.name}</a>
+                          <div className="text-muted-foreground">{[o.rating != null && `${o.rating} of 5${o.reviews ? ` from ${o.reviews.toLocaleString("en-US")} reviews` : ""}`, o.stars].filter(Boolean).join(", ")}</div>
+                          <div className="tabular-nums">{formatMoney(o.total)} for the stay{o.taxesIn ? "" : ", before some taxes"}</div>
+                        </div>
+                        {o.name === s.title ? <Badge>Your pick</Badge> : (
+                          <form action={pickStayAction}>
+                            <input type="hidden" name="id" value={s.id} />
+                            <input type="hidden" name="name" value={o.name} />
+                            <input type="hidden" name="back" value={back} />
+                            <Button size="sm" variant="outline">Choose</Button>
+                          </form>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-muted-foreground">Rated 4 or higher. Prices from Google Hotels, {formatDay(stays.checkedOn)}. Check on their site that one room takes all of you.</p>
+                </div>
+              ) : null}
+              {stays?.error ? <p className="text-muted-foreground">{stays.error}</p> : null}
+              {s.kind === "lodging" && canPrice ? (
+                <form action={findStaysAction}>
+                  <input type="hidden" name="id" value={s.id} />
+                  <input type="hidden" name="back" value={back} />
+                  <SubmitButton pending="Looking…" className={buttonVariants({ size: "sm", variant: stays ? "ghost" : "default" })}>{stays ? "Look again" : "Show me up to five places with prices"}</SubmitButton>
+                </form>
+              ) : null}
               <div className="flex flex-wrap gap-2">
                 {bookingLinks(s, { from: from(s), to: to(s) }, place.get(s.destinationId ?? "") ?? null, party, returnOn(s)).map((l) => (
                   <a key={l.url} href={l.url} target="_blank" rel="noreferrer noopener" className={buttonVariants({ size: "sm", variant: "outline" })}>{l.label}</a>

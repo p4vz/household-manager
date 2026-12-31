@@ -19,6 +19,7 @@ import {
   formatDay,
   localDay,
 } from "@/modules/trips/ui/format";
+import { NextDecision } from "@/modules/trips/ui/next-decision";
 import { RefreshWhileWorking } from "@/modules/trips/ui/refresh-while-working";
 import {
   addOpenTimeAction,
@@ -39,7 +40,7 @@ export default async function PlanTab({ params, searchParams }: PageProps<"/trip
   const { error } = await searchParams;
   const plan = await tripPlan(slug, zonedParts(new Date(), householdTimeZone()).date);
   if (!plan) notFound();
-  const { trip, steps, slots, travelers, issues, order } = plan;
+  const { trip, steps, slots, travelers, issues, order, decision } = plan;
   const back = `/trips/${slug}/plan`;
   const working = slots.some((s) => s.ideasStatus === "working" && !isStale(s.ideasStartedAt));
   const missing = slots.some((s) => s.ideasStatus !== "ready" && s.options.length === 0);
@@ -52,6 +53,7 @@ export default async function PlanTab({ params, searchParams }: PageProps<"/trip
       {working ? <RefreshWhileWorking /> : null}
       <ErrorBanner error={error} />
 
+      <NextDecision decision={decision} slug={slug} />
       {issues.length ? (
         <Card className="border-warning">
           <CardHeader><CardTitle>Doesn&apos;t fit yet</CardTitle></CardHeader>

@@ -11,6 +11,7 @@ import { createTripAction } from "./actions";
 export default async function TripsPage({ searchParams }: PageProps<"/trips">) {
   const { error } = await searchParams;
   const [trips, outstanding, plans] = await Promise.all([listTrips(), outstandingBookings(), listPlanRequests()]);
+  const left = (xs: { mark: string | null }[]) => xs.filter((x) => x.mark !== "drop").length;
   const upcoming = trips.filter((t) => t.status === "planned");
 
   return (
@@ -27,7 +28,7 @@ export default async function TripsPage({ searchParams }: PageProps<"/trips">) {
             <li key={p.id}>
               <Link className="underline" href={`/trips/plan/${p.id}`}>{p.brief.idea.slice(0, 80)}</Link>{" "}
               <span className="text-muted-foreground">
-                {p.status === "ready" ? `${p.routes.length} ${p.routes.length === 1 ? "route" : "routes"} to compare` : p.status === "working" ? "being planned" : "needs another try"}
+                {p.status === "ready" ? `${p.stage === "ideas" ? `${left(p.ideas)} ideas` : `${left(p.routes)} routes`} to narrow down` : p.status === "working" ? "being planned" : "needs another try"}
               </span>
             </li>
           ))}

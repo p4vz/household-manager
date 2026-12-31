@@ -418,15 +418,17 @@ fails if `fetch(` is used anywhere else.
 | `fcm.googleapis.com`, `web.push.apple.com`, `updates.push.services.mozilla.com` | phone notifications (Web Push to Chrome/Android, Safari/iPhone, Firefox); payloads are end-to-end encrypted for the device, see "Phone notifications" |
 | `api.nhtsa.gov` | car upkeep: NHTSA vehicle safety-recall search (keyless; only make, model and model year are sent, never a VIN or plate, which the app doesn't store) |
 | `api.audd.io` | Lyrics tab: song recognition. A clip of up to 10 seconds, recorded in the browser only after someone taps Listen, is passed through to AudD in memory with the AudD token; it is never stored or logged. Nothing about the household is sent |
-| `serpapi.com` | trips: Google Flights and Google Hotels prices for searches a member chose to watch. Sends airports or the hotel's name, dates, number of adults and children's ages, and the SerpApi key (in the query string, the only way it is accepted, so these URLs are never logged). No names, budgets, cards or points |
+| `serpapi.com` | trips: Google Flights and Google Hotels prices for searches a member chose to watch, and for routes and stays being planned. Sends airports, the hotel's or town's name, dates, number of adults and children's ages, and the SerpApi key (in the query string, the only way it is accepted, so these URLs are never logged). No names, budgets, cards or points |
 | `lrclib.net` | Lyrics tab: song lyrics (keyless; only the recognized song's title and artist are sent) |
 | `www.abingtonpa.gov`, `thrillshare-cmsv2.services.thrillshare.com` | calendar: public iCalendar feeds of Abington Township and the Abington School District for the read-only township layer (keyless GETs of fixed URLs; nothing is sent) |
 | `photospicker.googleapis.com`, `lh3.googleusercontent.com` | kitchen screen slideshow: a member picks photos in Google's Photos picker (`photospicker.mediaitems.readonly`, short-lived token, no refresh token kept); the picked photos are copied once at screen size, encrypted with `DOC_VAULT_KEY`, and the token is revoked. The token is only sent to `lh3.googleusercontent.com` URLs that Google returned for the pick |
 
 Trip planning (`modules/trips/ai-plan.ts`) sends the AI provider the wishes
 typed on the form, dates, departure airports, budget, and travellers only as
-"adult" or "child, age 7". Names are scrubbed from typed text. Card, account,
-document and points data are never part of it. The app never pays: the person
+"adult" or "child, age 7", plus messages in the planning chat and the names of
+the points programs and lounge networks the household's cards reach (such as
+"World of Hyatt"). Names are scrubbed from typed text. Card names and numbers,
+accounts, documents and points balances are never part of it. The app never pays: the person
 books on the airline's or hotel's own site (Pavel, 2026-12-31). A booking
 confirmation pasted on the Book tab is read in the browser: the text is not
 sent to this server or to an AI provider, only the fields that are saved.

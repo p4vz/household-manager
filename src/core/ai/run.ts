@@ -43,6 +43,8 @@ export async function runStructured<S extends z.ZodType, P>(opts: {
   task: string;
   payload: Sanitized<P>;
   schema: S;
+  /** For long answers. The subscription call gives up after 3 minutes otherwise. */
+  timeoutMs?: number;
 }): Promise<z.infer<S>> {
   const settings = await getAiSettings();
   const prompt = `${opts.task}\n\nDATA (JSON):\n${JSON.stringify(opts.payload)}`;
@@ -53,6 +55,7 @@ export async function runStructured<S extends z.ZodType, P>(opts: {
       system: opts.system,
       prompt,
       schema: opts.schema,
+      timeoutMs: opts.timeoutMs,
     }),
   );
   if (sub) return sub.value;
@@ -152,6 +155,8 @@ export async function runWebResearch<S extends z.ZodType, P>(opts: {
       prompt: `${researchPrompt}${domains}\nUse at most ${opts.maxSearches ?? 5} searches. Return the notes and the URL and title of every page you used.`,
       schema: ResearchNotes,
       webSearch: true,
+      // Searches run one a turn, so a longer list needs more of both.
+      ...((opts.maxSearches ?? 5) > 6 ? { maxTurns: opts.maxSearches! + 4, timeoutMs: 360_000 } : {}),
     });
     const output = await runClaudeCodeStructured({
       token,

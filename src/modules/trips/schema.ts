@@ -15,7 +15,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import type { PlanBrief, PlanRoute } from "./planning";
+import type { HotelOption, PlanBrief, PlanIdea, SavedRoute } from "./planning";
 import type { ProgramId } from "./points";
 import type { DealReason, PriceQuery } from "./prices";
 
@@ -202,7 +202,10 @@ export const tripsItineraryItems = pgTable(
 // Planning: route proposals, and open time with options
 // ---------------------------------------------------------------------------
 
-/** A "plan me a trip" request and the routes proposed for it. */
+/** What the background step is doing, so a cut-off attempt can be run again. */
+export type PlanJob = { kind: "ideas" } | { kind: "routes"; ideaIds: string[] } | { kind: "chat" };
+
+/** A "plan me a trip" request as it narrows: ideas, then routes, then a trip. Nothing found is thrown away. */
 export const tripsPlanRequests = pgTable("trips_plan_requests", {
   id: uuid("id").primaryKey().defaultRandom(),
   brief: jsonb("brief").$type<PlanBrief>().notNull(),
@@ -210,11 +213,43 @@ export const tripsPlanRequests = pgTable("trips_plan_requests", {
   /** When the current attempt started, so an attempt cut off by a restart can be retried. */
   startedAt: ts("started_at").notNull().defaultNow(),
   error: text("error"),
-  routes: jsonb("routes").$type<PlanRoute[]>().notNull().default(sql`'[]'::jsonb`),
+  /** What they are looking at. They can go back to ideas at any time. */
+  stage: text("stage", { enum: ["ideas", "routes"] }).notNull().default("routes"),
+  job: jsonb("job").$type<PlanJob>().notNull().default(sql`'{"kind":"routes","ideaIds":[]}'::jsonb`),
+  ideas: jsonb("ideas").$type<PlanIdea[]>().notNull().default(sql`'[]'::jsonb`),
+  routes: jsonb("routes").$type<SavedRoute[]>().notNull().default(sql`'[]'::jsonb`),
   /** Pages the facts came from. Empty when the web lookup failed, which the page says. */
   sources: jsonb("sources").$type<{ url: string; title: string | null }[]>().notNull().default(sql`'[]'::jsonb`),
   tripId: uuid("trip_id").references(() => tripsTrips.id, { onDelete: "set null" }),
   createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+/** The chat beside a request. Both members and Claude write in it. */
+export const tripsPlanMessages = pgTable(
+  "trips_plan_messages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requestId: uuid("request_id")
+      .notNull()
+      .references(() => tripsPlanRequests.id, { onDelete: "cascade" }),
+    from: text("from", { enum: ["user1", "user2", "claude"] }).notNull(),
+    text: text("text").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("trips_plan_messages_request_idx").on(t.requestId, t.createdAt)],
+);
+
+/** Places found for a stay that has no hotel yet, to choose between on the Book tab. */
+export const tripsStayOptions = pgTable("trips_stay_options", {
+  itemId: uuid("item_id")
+    .primaryKey()
+    .references(() => tripsItineraryItems.id, { onDelete: "cascade" }),
+  checkedOn: date("checked_on").notNull(),
+  /** The dates searched, so moving the stay makes these out of date. */
+  checkIn: date("check_in").notNull(),
+  checkOut: date("check_out").notNull(),
+  options: jsonb("options").$type<HotelOption[]>().notNull(),
+  error: text("error"),
 });
 
 export const DAY_PARTS = ["morning", "afternoon", "day", "evening"] as const;
